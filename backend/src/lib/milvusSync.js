@@ -10,7 +10,6 @@ const {
   finalizarChamado
 } = require('./milvus');
 const { buildMilvusPayload } = require('./visitaTecnicaFormat');
-const { buildCompletionSummary } = require('./visitCompletion');
 const { isValidEmail, normalizeEmail } = require('./contact');
 const { normalizeText } = require('./milvusDraft');
 const { autoImportMilvusPendentes } = require('./milvusImportService');
@@ -495,10 +494,8 @@ async function pushVisitaTecnicaAprovadaToMilvus(budget, request, company, items
   }
 }
 
-// Mantém o ticket vinculado ao chamado atualizado conforme o atendimento
-// avança. O orçamento aprovado fornece peças/custos, mas não é necessário
-// para registrar a conclusão da visita no ticket do Milvus.
-async function syncRequestUpdateToMilvus(request, { tipo, technician, approvedParts = [] }) {
+// Envia o relato técnico uma única vez e fecha o ticket no Milvus.
+async function syncRequestCompletionToMilvus(request, { technician } = {}) {
   if (!process.env.MILVUS_API_TOKEN) return false;
 
   try {
@@ -506,29 +503,15 @@ async function syncRequestUpdateToMilvus(request, { tipo, technician, approvedPa
     const aprovado = budgets.find((b) => b.request_id === request.id && b.status === 'Aprovado');
     const ticketCodigo = request.milvus_codigo || aprovado?.milvus_codigo;
     if (!ticketCodigo) return false;
+    const relatoTecnico = String(request.relatorio_visita || '').trim();
+    if (!relatoTecnico) return false;
 
-    if (tipo === 'checkin') {
-      await criarAcompanhamento({
-        ticketCodigo,
-        descricao: `Check-in realizado${technician ? ` pelo técnico ${technician}` : ''} em ${new Date(request.hora_checkin).toLocaleString('pt-BR')}.`
-      });
-      console.log(`[milvus] Check-in do chamado #${request.numero} sincronizado com o ticket #${ticketCodigo}`);
-      return true;
-    } else if (tipo === 'concluida' || tipo === 'concluida_administrativamente') {
-      const resumo = buildCompletionSummary({ request, approvedParts, technician });
-      const completedAt = request.hora_checkout || request.concluded_at || new Date().toISOString();
-      const completionLabel = tipo === 'concluida_administrativamente'
-        ? `Visita confirmada como realizada pelo gestor/analista em ${new Date(completedAt).toLocaleString('pt-BR')}.`
-        : `Check-out em ${new Date(completedAt).toLocaleString('pt-BR')}.`;
-      await criarAcompanhamento({
-        ticketCodigo,
-        descricao: `${completionLabel}\n\n${resumo}`
-      });
-      await finalizarChamado({ ticketCodigo, servicoRealizado: resumo });
-      console.log(`[milvus] Conclusão do chamado #${request.numero} sincronizada com o ticket #${ticketCodigo}`);
-      return true;
-    }
-    return false;
+    const servicoRealizado = technician
+      ? `Técnico: ${technician}\n\n${relatoTecnico}`
+      : relatoTecnico;
+    await finalizarChamado({ ticketCodigo, servicoRealizado });
+    console.log(`[milvus] Conclusão do chamado #${request.numero} sincronizada com o ticket #${ticketCodigo}`);
+    return true;
   } catch (err) {
     console.error(`[milvus] Falha ao sincronizar atualização do chamado #${request.numero}:`, err.message);
     return false;
@@ -565,6 +548,6 @@ module.exports = {
   syncRequestScheduleToMilvus,
   syncRequestScheduleRemovalToMilvus,
   pushVisitaTecnicaAprovadaToMilvus,
-  syncRequestUpdateToMilvus,
+  syncRequestCompletionToMilvus,
   syncRequestDisapprovalToMilvus
 };

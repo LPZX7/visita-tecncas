@@ -6,7 +6,7 @@ const { sendMail, actionEmailHtml } = require('../lib/mailer');
 const { generateVisitReportPdf } = require('../lib/visitReportPdf');
 const { generateTermoConclusaoPdf } = require('../lib/termoConclusaoPdf');
 const { scopeRequestsForClient, isEquipmentAllowedForClient } = require('../lib/scoping');
-const { ensureRequestInMilvus, syncRequestAssigneeToMilvus, syncRequestScheduleToMilvus, syncRequestScheduleRemovalToMilvus, syncRequestUpdateToMilvus, syncRequestDisapprovalToMilvus } = require('../lib/milvusSync');
+const { ensureRequestInMilvus, syncRequestAssigneeToMilvus, syncRequestScheduleToMilvus, syncRequestScheduleRemovalToMilvus, syncRequestCompletionToMilvus, syncRequestDisapprovalToMilvus } = require('../lib/milvusSync');
 const { buildAutomaticServiceReport, buildCompletionEmail, buildCompletionSummary } = require('../lib/visitCompletion');
 const { isValidEmail, resolveContactEmail } = require('../lib/contact');
 const { canManagerCompleteStartedVisit, validateVisitExecution } = require('../lib/visitWorkflow');
@@ -493,6 +493,13 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
         if (status === 'Concluída' && request.hora_checkout) {
           return res.status(409).json({ error: 'Esta visita já foi finalizada' });
         }
+        const technicalReport = typeof relatorio_visita === 'string' ? relatorio_visita.trim() : '';
+        if (status === 'Concluída' && !technicalReport) {
+          return res.status(400).json({ error: 'Descreva o que foi feito e qual foi o resultado do atendimento.' });
+        }
+        if (technicalReport.length > 4000) {
+          return res.status(400).json({ error: 'O relato técnico deve ter até 4.000 caracteres.' });
+        }
         if (status === 'Concluída' && typeof teve_adicional !== 'boolean') {
           return res.status(400).json({ error: 'Informe se houve peça extra ou custo adicional' });
         }
@@ -513,7 +520,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
             patch.hora_checkin = new Date().toISOString();
           }
           patch.hora_checkout = new Date().toISOString();
-          patch.relatorio_visita = (relatorio_visita || '').trim() || buildAutomaticServiceReport(completionContext.parts);
+          patch.relatorio_visita = technicalReport;
           patch.teve_adicional = teve_adicional;
           patch.adicional_descricao = teve_adicional ? adicional_descricao.trim() : null;
           patch.custo_adicional = teve_adicional ? additionalCost : 0;
@@ -827,9 +834,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
         link: '/requests'
       });
 
-      if (patch.status === 'Em Atendimento' && patch.hora_checkin) {
-        await syncRequestUpdateToMilvus(updated, { tipo: 'checkin', technician: req.user.name });
-      } else if (isTechnicalCompletion) {
+      if (isTechnicalCompletion) {
         const [approvedContext, equipment, technician] = await Promise.all([
           completionContext || approvedContextForRequest(updated.id),
           db.getEquipmentById(updated.equipamento_id),
@@ -852,10 +857,8 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
         });
 
         const [milvusSynced] = await Promise.all([
-          syncRequestUpdateToMilvus(updated, {
-            tipo: visitaConfirmadaPelaEquipe ? 'concluida_administrativamente' : 'concluida',
-            approvedParts,
-            technician: technician?.nome
+          syncRequestCompletionToMilvus(updated, {
+            technician: technician?.milvus_nome || technician?.nome
           }),
           emailDestino
             ? sendMail({ to: emailDestino, subject: completionEmail.subject, text: completionEmail.text, html: completionEmail.html, signatureUser: visitaConfirmadaPelaEquipe ? signatureUser : technician || signatureUser })

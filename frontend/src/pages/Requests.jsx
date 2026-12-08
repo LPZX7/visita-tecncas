@@ -104,6 +104,7 @@ export default function Requests() {
   const [rescheduleTime, setRescheduleTime] = useState('');
   const [rescheduleSaving, setRescheduleSaving] = useState(false);
   const [checkoutForm, setCheckoutForm] = useState({
+    relatorio_visita: '',
     teve_adicional: null,
     adicional_descricao: '',
     custo_adicional: '',
@@ -211,7 +212,6 @@ export default function Requests() {
     const analyst = analysts.find((item) => item.id === id);
     return analyst?.milvus_nome || analyst?.nome || (id ? id : 'Não atribuído');
   };
-  const partName = (id) => parts.find((p) => p.id === id)?.nome || 'Peça';
   const latestBudgetFor = (requestId) => budgets.find((b) => b.request_id === requestId) || null;
   const approvedBudgetFor = (requestId) => budgets.find((b) => b.request_id === requestId && b.status === 'Aprovado');
 
@@ -457,6 +457,7 @@ export default function Requests() {
     setError('');
     setCheckoutRequest(req);
     setCheckoutForm({
+      relatorio_visita: '',
       teve_adicional: null,
       adicional_descricao: '',
       custo_adicional: '',
@@ -473,6 +474,10 @@ export default function Requests() {
   const handleCheckout = async (e) => {
     e.preventDefault();
     setError('');
+    if (!checkoutForm.relatorio_visita.trim()) {
+      setError('Descreva o que foi feito e qual foi o resultado do atendimento.');
+      return;
+    }
     if (checkoutForm.teve_adicional === null) {
       setError('Responda se houve peça extra ou custo adicional.');
       return;
@@ -489,6 +494,7 @@ export default function Requests() {
     try {
       const response = await api.patch(`/requests/${checkoutRequest.id}`, {
         status: 'Concluída',
+        relatorio_visita: checkoutForm.relatorio_visita.trim(),
         confirmar_visita_atrasada: !checkoutRequest.hora_checkin && isPastSchedule(checkoutRequest.agendado_para),
         teve_adicional: checkoutForm.teve_adicional,
         adicional_descricao: checkoutForm.teve_adicional ? checkoutForm.adicional_descricao.trim() : null,
@@ -990,17 +996,25 @@ export default function Requests() {
 
             <div className="checkout-modal__body">
               <div className="checkout-auto-summary">
-                <strong>Resumo automático</strong>
-                <p>
-                  O resumo usará a descrição do chamado e incluirá as peças do orçamento aprovado, se houver
-                  {approvedBudgetFor(checkoutRequest.id)?.items?.length
-                    ? `: ${approvedBudgetFor(checkoutRequest.id).items.map((item) => `${partName(item.peca_id)}${item.quantidade > 1 ? ` (x${item.quantidade})` : ''}`).join(', ')}.`
-                    : '.'}
-                </p>
+                <strong>Relato enviado ao Milvus</strong>
+                <p>Ao concluir, o relato será enviado uma única vez no encerramento do ticket.</p>
               </div>
 
+              <label className="form-field checkout-question">
+                <span><b>1.</b> O que foi feito e qual foi o resultado do atendimento?</span>
+                <textarea
+                  className="form-textarea"
+                  rows="4"
+                  maxLength="4000"
+                  placeholder="Ex.: Ajustei a alimentação, substituí o cabo danificado, testei o equipamento e ele voltou a funcionar normalmente."
+                  value={checkoutForm.relatorio_visita}
+                  onChange={(e) => setCheckoutForm({ ...checkoutForm, relatorio_visita: e.target.value })}
+                  required
+                />
+              </label>
+
               <fieldset className="checkout-question checkout-question--choice">
-                <legend><b>1.</b> Foi usada alguma peça a mais ou houve outro custo?</legend>
+                <legend><b>2.</b> Foi usada alguma peça a mais ou houve outro custo?</legend>
                 <div className="checkout-choice-grid">
                   <label className={`checkout-choice ${checkoutForm.teve_adicional === true ? 'checkout-choice--active' : ''}`}>
                     <input type="radio" name="teve_adicional" checked={checkoutForm.teve_adicional === true} onChange={() => setCheckoutForm({ ...checkoutForm, teve_adicional: true })} />
@@ -1045,7 +1059,7 @@ export default function Requests() {
 
               {checkoutForm.teve_adicional !== null && (
                 <label className="form-field checkout-question">
-                  <span><b>2.</b> Quer deixar alguma observação? <small>(opcional)</small></span>
+                  <span><b>3.</b> Quer deixar alguma observação? <small>(opcional)</small></span>
                   <textarea
                     className="form-textarea"
                     rows="3"
@@ -1073,7 +1087,7 @@ export default function Requests() {
 
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={closeCheckout} disabled={checkoutSaving}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" disabled={checkoutSaving || checkoutForm.teve_adicional === null || !checkoutForm.confirmar_conclusao}>
+              <button type="submit" className="btn btn-primary" disabled={checkoutSaving || !checkoutForm.relatorio_visita.trim() || checkoutForm.teve_adicional === null || !checkoutForm.confirmar_conclusao}>
                 {checkoutSaving ? 'Finalizando e enviando...' : 'Concluir visita'}
               </button>
             </div>
