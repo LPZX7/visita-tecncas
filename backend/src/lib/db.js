@@ -489,11 +489,24 @@ async function seedEscolaVivaContato() {
 }
 
 async function initDb() {
-  await pool.query(SCHEMA_SQL);
-  await seedDefaultAdmin();
-  await seedCatracaParts();
-  await seedEquipmentModels();
-  await seedEscolaVivaContato();
+  const maxAttempts = 5;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await pool.query(SCHEMA_SQL);
+      await seedDefaultAdmin();
+      await seedCatracaParts();
+      await seedEquipmentModels();
+      await seedEscolaVivaContato();
+      return;
+    } catch (err) {
+      const retryable = String(err.code || '').startsWith('08')
+        || /timeout|failed to connect|connection terminated/i.test(String(err.message || ''));
+      if (!retryable || attempt === maxAttempts) throw err;
+      const delayMs = 2000 * attempt;
+      console.warn(`[db] Banco indisponível durante a inicialização; nova tentativa em ${delayMs / 1000}s (${attempt}/${maxAttempts}).`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
 }
 
 // ---------- generic partial-update helper ----------
