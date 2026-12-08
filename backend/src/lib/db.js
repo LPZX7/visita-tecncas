@@ -186,6 +186,8 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS assigned_analyst TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS agendado_ate TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS dias_visita JSONB NOT NULL DEFAULT '[]'::jsonb;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS dias_atendimento_realizados JSONB NOT NULL DEFAULT '[]'::jsonb;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS tecnico_atendimento_realizado TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS agenda_oculta BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS confirmacao_tecnico TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS confirmacao_tecnico_em TEXT;
@@ -503,7 +505,7 @@ async function updateRow(table, id, patch, { touchUpdatedAt = true, executor = p
   const keys = Object.keys(fields);
   if (keys.length === 0) return;
 
-  const jsonbFields = new Set(['dias_visita']);
+  const jsonbFields = new Set(['dias_visita', 'dias_atendimento_realizados']);
   const setClause = keys.map((key, idx) => `${key} = $${idx + 1}${jsonbFields.has(key) ? '::jsonb' : ''}`).join(', ');
   const values = keys.map((key) => {
     if (fields[key] === undefined) return null;
@@ -703,12 +705,13 @@ async function getTvAgendaVisits(fromDateTime, untilDateTime) {
             unidades.tipo AS unit_type, unidades.nome AS unit_name,
             unidades.cidade, unidades.estado, NULL::text AS manual_address
      FROM requests
-     LEFT JOIN users ON users.id = requests.assigned_technician
+     LEFT JOIN users ON users.id = COALESCE(requests.tecnico_atendimento_realizado, requests.assigned_technician)
      LEFT JOIN empresas ON empresas.id = requests.empresa_id
      LEFT JOIN equipamentos ON equipamentos.id = requests.equipamento_id
      LEFT JOIN unidades ON unidades.id = equipamentos.unidade_id
      CROSS JOIN LATERAL jsonb_array_elements(
-       CASE WHEN jsonb_array_length(requests.dias_visita) > 0 THEN requests.dias_visita
+       CASE WHEN requests.status = 'Concluída' AND jsonb_array_length(requests.dias_atendimento_realizados) > 0 THEN requests.dias_atendimento_realizados
+            WHEN jsonb_array_length(requests.dias_visita) > 0 THEN requests.dias_visita
             ELSE jsonb_build_array(jsonb_build_object(
               'date', substring(requests.agendado_para from 1 for 10),
               'start', substring(requests.agendado_para from 12 for 5),

@@ -40,6 +40,35 @@ function parseScheduledSlot(value) {
   return { date: `${year}-${month}-${day}`, time: `${hour}:${minute}` };
 }
 
+function normalizeAttendedWorkDays(request, input) {
+  if (!Array.isArray(input) || input.length === 0) {
+    return { error: 'Selecione pelo menos um dia em que o atendimento foi realizado.' };
+  }
+  if (input.length > 31) return { error: 'Uma visita pode registrar até 31 dias trabalhados.' };
+
+  const scheduled = normalizeScheduleDays(request.dias_visita, request.agendado_para, request.agendado_ate);
+  if (scheduled.error) return { error: 'Não foi possível identificar os dias agendados para esta visita.' };
+  const scheduledByDate = new Map(scheduled.days.map((day) => [day.date, day]));
+  const now = currentDateTimeInSaoPaulo();
+  const seen = new Set();
+  const days = [];
+
+  for (const entry of input) {
+    const date = String(typeof entry === 'string' ? entry : entry?.date || entry?.data || '').trim();
+    const day = scheduledByDate.get(date);
+    if (!day || seen.has(date)) {
+      return { error: 'Selecione datas únicas que façam parte do agendamento.' };
+    }
+    if (`${day.date}T${day.start}` >= now) {
+      return { error: 'Só é possível registrar dias de atendimento que já começaram.' };
+    }
+    seen.add(date);
+    days.push(day);
+  }
+
+  return { days: days.sort((a, b) => a.date.localeCompare(b.date)) };
+}
+
 function sendMilvusConfirmationEmail(request, company, equipment, signatureUser) {
   const to = request.solicitante_email;
   if (!to) return;
@@ -367,6 +396,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       agendado_para,
       agendado_ate,
       dias_visita,
+      dias_atendimento_realizados,
       endereco,
       relatorio_visita,
       teve_adicional,
@@ -515,11 +545,15 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
           patch.hora_checkin = new Date().toISOString();
         }
         if (status === 'Concluída') {
+          const attendedDays = normalizeAttendedWorkDays(request, dias_atendimento_realizados);
+          if (attendedDays.error) return res.status(400).json({ error: attendedDays.error });
           completionContext = await approvedContextForRequest(request.id);
           if (completingOverdueVisitWithoutCheckin) {
             patch.hora_checkin = new Date().toISOString();
           }
           patch.hora_checkout = new Date().toISOString();
+          patch.dias_atendimento_realizados = attendedDays.days;
+          patch.tecnico_atendimento_realizado = request.assigned_technician;
           patch.relatorio_visita = technicalReport;
           patch.teve_adicional = teve_adicional;
           patch.adicional_descricao = teve_adicional ? adicional_descricao.trim() : null;
@@ -546,8 +580,12 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
           patch.hora_checkin = new Date().toISOString();
         }
         if (managerCompletingStartedVisit) {
+          const attendedDays = normalizeAttendedWorkDays(request, dias_atendimento_realizados);
+          if (attendedDays.error) return res.status(400).json({ error: attendedDays.error });
           completionContext = await approvedContextForRequest(request.id);
           patch.hora_checkout = new Date().toISOString();
+          patch.dias_atendimento_realizados = attendedDays.days;
+          patch.tecnico_atendimento_realizado = request.assigned_technician;
           patch.relatorio_visita = (relatorio_visita || '').trim()
             || request.relatorio_visita
             || buildAutomaticServiceReport(completionContext.parts);
@@ -667,11 +705,15 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
         effectiveScheduledUntil
       );
       if (completedSchedule.error) return res.status(400).json({ error: completedSchedule.error });
-      if (completedSchedule.days.some((day) => (
-        scheduleDayDateTime(day) >= currentDateTimeInSaoPaulo()
-        || (scheduleDayEndDateTime(day) && scheduleDayEndDateTime(day) >= currentDateTimeInSaoPaulo())
-      ))) {
-        return res.status(400).json({ error: 'Todos os dias de uma visita confirmada como realizada precisam estar no passado.' });
+      const attendedDays = normalizeAttendedWorkDays({
+        ...request,
+        agendado_para: effectiveScheduledAt,
+        agendado_ate: effectiveScheduledUntil,
+        dias_visita: 'dias_visita' in patch ? patch.dias_visita : request.dias_visita
+      }, dias_atendimento_realizados);
+      if (attendedDays.error) return res.status(400).json({ error: attendedDays.error });
+      if (attendedDays.days.some((day) => !completedSchedule.days.some((scheduledDay) => scheduledDay.date === day.date))) {
+        return res.status(400).json({ error: 'Os dias realizados precisam fazer parte do agendamento da visita.' });
       }
       if (!effectiveTechnicianId) {
         return res.status(400).json({ error: 'Selecione o técnico que realizou a visita.' });
@@ -686,6 +728,8 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
         || `Visita confirmada como realizada por ${req.user.name || req.user.role}.`;
       patch.hora_checkin = request.hora_checkin || new Date().toISOString();
       patch.hora_checkout = request.hora_checkout || new Date().toISOString();
+      patch.dias_atendimento_realizados = attendedDays.days;
+      patch.tecnico_atendimento_realizado = effectiveTechnicianId;
     }
     const technicianChanged = 'assigned_technician' in patch && patch.assigned_technician !== request.assigned_technician;
     const scheduleChanged = 'agendado_para' in patch && patch.agendado_para !== request.agendado_para;

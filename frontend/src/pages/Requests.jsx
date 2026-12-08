@@ -36,6 +36,27 @@ function scheduledTime(value) {
   return String(value || '').match(/[T ](\d{2}:\d{2})/)?.[1] || '';
 }
 
+function scheduledWorkDays(request) {
+  const days = Array.isArray(request?.dias_visita) ? request.dias_visita : [];
+  if (days.length) {
+    return days.map((day) => ({
+      date: String(day.date || day.data || ''),
+      start: String(day.start || day.inicio || ''),
+      end: String(day.end || day.fim || '')
+    })).filter((day) => day.date).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  const date = scheduledDate(request?.agendado_para);
+  if (!date) return [];
+  return [{ date, start: scheduledTime(request?.agendado_para), end: scheduledTime(request?.agendado_ate) }];
+}
+
+function formatWorkDay(day) {
+  const label = new Intl.DateTimeFormat('pt-BR', {
+    weekday: 'long', day: '2-digit', month: 'long'
+  }).format(new Date(`${day.date}T12:00:00`));
+  return label.charAt(0).toLocaleUpperCase('pt-BR') + label.slice(1);
+}
+
 function combineSchedule(date, time) {
   if (!date) return '';
   return time ? `${date}T${time}` : date;
@@ -109,6 +130,7 @@ export default function Requests() {
     adicional_descricao: '',
     custo_adicional: '',
     observacao_final: '',
+    dias_atendimento_realizados: [],
     confirmar_conclusao: false
   });
   const [error, setError] = useState('');
@@ -456,12 +478,18 @@ export default function Requests() {
   const openCheckout = (req) => {
     setError('');
     setCheckoutRequest(req);
+    const workDays = scheduledWorkDays(req);
+    const today = todayInSaoPaulo();
+    const initialAttendedDays = workDays.length === 1 && workDays[0].date <= today
+      ? [workDays[0].date]
+      : [];
     setCheckoutForm({
       relatorio_visita: '',
       teve_adicional: null,
       adicional_descricao: '',
       custo_adicional: '',
       observacao_final: '',
+      dias_atendimento_realizados: initialAttendedDays,
       confirmar_conclusao: false
     });
   };
@@ -476,6 +504,10 @@ export default function Requests() {
     setError('');
     if (!checkoutForm.relatorio_visita.trim()) {
       setError('Descreva o que foi feito e qual foi o resultado do atendimento.');
+      return;
+    }
+    if (!checkoutForm.dias_atendimento_realizados.length) {
+      setError('Marque pelo menos um dia em que o atendimento foi realizado.');
       return;
     }
     if (checkoutForm.teve_adicional === null) {
@@ -495,6 +527,7 @@ export default function Requests() {
       const response = await api.patch(`/requests/${checkoutRequest.id}`, {
         status: 'Concluída',
         relatorio_visita: checkoutForm.relatorio_visita.trim(),
+        dias_atendimento_realizados: checkoutForm.dias_atendimento_realizados,
         confirmar_visita_atrasada: !checkoutRequest.hora_checkin && isPastSchedule(checkoutRequest.agendado_para),
         teve_adicional: checkoutForm.teve_adicional,
         adicional_descricao: checkoutForm.teve_adicional ? checkoutForm.adicional_descricao.trim() : null,
@@ -518,6 +551,7 @@ export default function Requests() {
   const proposedReschedule = combineSchedule(rescheduleDay, rescheduleTime);
   const sameReschedule = proposedReschedule === rescheduleRequest?.agendado_para;
   const rescheduleTimeFitsAvailability = Boolean(!rescheduleUnavailable && rescheduleTime);
+  const checkoutWorkDays = scheduledWorkDays(checkoutRequest);
 
   return (
     <div>
@@ -1014,7 +1048,37 @@ export default function Requests() {
               </label>
 
               <fieldset className="checkout-question checkout-question--choice">
-                <legend><b>2.</b> Foi usada alguma peça a mais ou houve outro custo?</legend>
+                <legend><b>2.</b> Em quais dias o atendimento foi realizado?</legend>
+                <p className="checkout-field-help">Marque somente as datas em que o técnico trabalhou. A agenda mostrará cada dia com o responsável.</p>
+                <div className="checkout-choice-grid">
+                  {checkoutWorkDays.map((day) => {
+                    const now = currentDateTimeInSaoPaulo();
+                    const hasStarted = day.date < todayInSaoPaulo()
+                      || (day.date === todayInSaoPaulo() && (!day.start || `${day.date}T${day.start}` < now));
+                    const checked = checkoutForm.dias_atendimento_realizados.includes(day.date);
+                    return (
+                      <label className={`checkout-choice ${checked ? 'checkout-choice--active' : ''}`} key={day.date}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!hasStarted}
+                          onChange={(event) => setCheckoutForm((current) => ({
+                            ...current,
+                            dias_atendimento_realizados: event.target.checked
+                              ? [...current.dias_atendimento_realizados, day.date].sort()
+                              : current.dias_atendimento_realizados.filter((date) => date !== day.date)
+                          }))}
+                        />
+                        <span><strong>{formatWorkDay(day)}</strong><small>{hasStarted ? 'Dia realizado' : 'Data ainda não iniciada'}</small></span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <small className="checkout-field-help">{checkoutForm.dias_atendimento_realizados.length} dia(s) selecionado(s).</small>
+              </fieldset>
+
+              <fieldset className="checkout-question checkout-question--choice">
+                <legend><b>3.</b> Foi usada alguma peça a mais ou houve outro custo?</legend>
                 <div className="checkout-choice-grid">
                   <label className={`checkout-choice ${checkoutForm.teve_adicional === true ? 'checkout-choice--active' : ''}`}>
                     <input type="radio" name="teve_adicional" checked={checkoutForm.teve_adicional === true} onChange={() => setCheckoutForm({ ...checkoutForm, teve_adicional: true })} />
@@ -1059,7 +1123,7 @@ export default function Requests() {
 
               {checkoutForm.teve_adicional !== null && (
                 <label className="form-field checkout-question">
-                  <span><b>3.</b> Quer deixar alguma observação? <small>(opcional)</small></span>
+                  <span><b>4.</b> Quer deixar alguma observação? <small>(opcional)</small></span>
                   <textarea
                     className="form-textarea"
                     rows="3"
@@ -1087,7 +1151,7 @@ export default function Requests() {
 
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={closeCheckout} disabled={checkoutSaving}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" disabled={checkoutSaving || !checkoutForm.relatorio_visita.trim() || checkoutForm.teve_adicional === null || !checkoutForm.confirmar_conclusao}>
+              <button type="submit" className="btn btn-primary" disabled={checkoutSaving || !checkoutForm.relatorio_visita.trim() || !checkoutForm.dias_atendimento_realizados.length || checkoutForm.teve_adicional === null || !checkoutForm.confirmar_conclusao}>
                 {checkoutSaving ? 'Finalizando e enviando...' : 'Concluir visita'}
               </button>
             </div>

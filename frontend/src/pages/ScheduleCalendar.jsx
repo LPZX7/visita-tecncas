@@ -67,8 +67,20 @@ function workDaysOf(visit) {
   return [{ date, start, end: end === 'Horário não definido' ? '' : end }];
 }
 
+function calendarWorkDaysOf(visit) {
+  const actualDays = Array.isArray(visit?.dias_atendimento_realizados) ? visit.dias_atendimento_realizados : [];
+  if (visit?.status === 'Concluída' && actualDays.length) {
+    return actualDays.map((day) => ({
+      date: day.date || day.data,
+      start: day.start || day.inicio,
+      end: day.end || day.fim || ''
+    })).sort((a, b) => a.date.localeCompare(b.date));
+  }
+  return workDaysOf(visit);
+}
+
 function visitsForWorkDays(visit) {
-  const days = workDaysOf(visit);
+  const days = calendarWorkDaysOf(visit);
   return days.map((day, index) => ({
     ...visit,
     dia_visita_index: index + 1,
@@ -104,11 +116,16 @@ function canConfirmVisitAsCompleted(visit, today, currentTime) {
     : ['Aberta', 'Agendada', 'Em Atendimento'].includes(visit?.status);
   if (!statusCanBeCompleted) return false;
   const days = workDaysOf(visit);
-  return days.length > 0 && days.every((day) => (
+  if (visit?.manual_visit) return days.length > 0 && days.every((day) => (
     /^\d{4}-\d{2}-\d{2}$/.test(day.date || '')
     && /^\d{2}:\d{2}$/.test(day.start || '')
     && `${day.date}T${day.start}` < `${today}T${currentTime}`
     && (!day.end || (/^\d{2}:\d{2}$/.test(day.end) && `${day.date}T${day.end}` < `${today}T${currentTime}`))
+  ));
+  return days.some((day) => (
+    /^\d{4}-\d{2}-\d{2}$/.test(day.date || '')
+    && /^\d{2}:\d{2}$/.test(day.start || '')
+    && `${day.date}T${day.start}` < `${today}T${currentTime}`
   ));
 }
 
@@ -146,6 +163,7 @@ export default function ScheduleCalendar() {
   const [units, setUnits] = useState([]);
   const [manualCompanyOptions, setManualCompanyOptions] = useState([]);
   const [technicians, setTechnicians] = useState([]);
+  const [technicianDirectory, setTechnicianDirectory] = useState([]);
   const [unavailableDates, setUnavailableDates] = useState([]);
   const [selectedTechnicianId, setSelectedTechnicianId] = useState(technicianMode ? user?.id || '' : '');
   const [cursor, setCursor] = useState(() => {
@@ -165,6 +183,7 @@ export default function ScheduleCalendar() {
   const [bookingEndTime, setBookingEndTime] = useState('');
   const [additionalVisitDays, setAdditionalVisitDays] = useState([]);
   const [bookingVisitAlreadyDone, setBookingVisitAlreadyDone] = useState(false);
+  const [bookingCompletedDates, setBookingCompletedDates] = useState([]);
   const [bookingAddress, setBookingAddress] = useState('');
   const [bookingOpen, setBookingOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -172,6 +191,8 @@ export default function ScheduleCalendar() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [completionVisit, setCompletionVisit] = useState(null);
+  const [completionDates, setCompletionDates] = useState([]);
 
   async function load() {
     setLoading(true);
@@ -189,6 +210,7 @@ export default function ScheduleCalendar() {
       setManualVisits(manualVisitResponse.data);
       if (canManage) {
         const usersResponse = await api.get('/users');
+        setTechnicianDirectory(usersResponse.data.filter((entry) => entry.role === 'tecnico'));
         const activeTechnicians = usersResponse.data.filter((entry) => entry.role === 'tecnico' && entry.ativo);
         setTechnicians(activeTechnicians);
         setSelectedTechnicianId((current) => current || activeTechnicians[0]?.id || '');
@@ -226,6 +248,12 @@ export default function ScheduleCalendar() {
   }
 
   const selectedTechnician = technicians.find((entry) => entry.id === selectedTechnicianId);
+  const visitTechnicianName = (visit) => {
+    const technicianId = visit?.tecnico_atendimento_realizado || visit?.assigned_technician;
+    const technician = technicianDirectory.find((entry) => entry.id === technicianId);
+    if (technician) return technician.milvus_nome || technician.nome;
+    return technicianId === user?.id ? user?.milvus_nome || user?.nome || '' : '';
+  };
   const unitsForCompany = (companyId) => units.filter((unit) => unit.empresa_id === companyId
     && String(unit.status || '').toLowerCase() === 'ativo');
   const cells = useMemo(() => makeCalendarCells(cursor.year, cursor.month), [cursor.year, cursor.month]);
@@ -238,7 +266,9 @@ export default function ScheduleCalendar() {
   ), [unavailableDates, selectedTechnicianId, today]);
   const technicianVisits = useMemo(() => [
     ...requests.filter((request) => (
-      request.assigned_technician === selectedTechnicianId
+      (request.status === 'Concluída'
+        ? request.tecnico_atendimento_realizado || request.assigned_technician
+        : request.assigned_technician) === selectedTechnicianId
       && request.agendado_para
       && request.status !== 'Cancelada'
       && !request.agenda_oculta
@@ -259,12 +289,18 @@ export default function ScheduleCalendar() {
   }, {}), [technicianVisits]);
   const dayVisits = visitsByDate[selectedDate] || [];
   const selectedDateUnavailable = blockedDateSet.has(selectedDate);
-  const bookableRequests = requests.filter((request) => (
-    request.milvus_codigo
-    && (request.status === 'Concluída'
-      ? user?.role === 'gestor' && !editingVisit?.manual_visit && editingVisit?.id === request.id
-      : ['Aberta', 'Agendada'].includes(request.status) && !request.hora_checkin && !request.hora_checkout)
-  ));
+  const bookableRequests = requests.filter((request) => {
+    if (!request.milvus_codigo) return false;
+    if (request.status === 'Concluída') {
+      return user?.role === 'gestor'
+        && !editingVisit?.manual_visit
+        && editingVisit?.id === request.id;
+    }
+    return ['Aberta', 'Agendada'].includes(request.status)
+      && !request.hora_checkin
+      && !request.hora_checkout
+      && !request.concluded_at;
+  });
   const selectedBookingRequest = bookableRequests.find((request) => request.id === bookingRequestId);
   const proposedWorkDays = [
     ...(selectedDate ? [{ date: selectedDate, start: bookingTime, end: bookingEndEnabled ? bookingEndTime : '' }] : []),
@@ -278,13 +314,14 @@ export default function ScheduleCalendar() {
     `${day.date}T${day.start}` < `${today}T${currentTime}`
     && (!day.end || `${day.date}T${day.end}` < `${today}T${currentTime}`)
   ));
+  const hasPastProposedWorkDay = proposedWorkDays.some((day) => `${day.date}T${day.start}` < `${today}T${currentTime}`);
   const canConcludeScheduledVisit = user?.role === 'gestor'
     && bookingMode === 'request'
     && Boolean(editingVisit)
     && !editingVisit?.manual_visit
     && selectedBookingRequest
     && !['Concluída', 'Cancelada'].includes(selectedBookingRequest.status)
-    && proposedWorkDaysArePast;
+    && hasPastProposedWorkDay;
   const canConcludeManualVisit = bookingMode === 'manual'
     && editingVisit?.manual_visit
     && editingVisit.status === 'Agendada'
@@ -299,10 +336,6 @@ export default function ScheduleCalendar() {
     && visitOverlapsBooking(visit, day.date, day.start, day.end)
   )));
   const bookingEndNotAfterStart = bookingEndEnabled && bookingEndTime && bookingEndTime <= bookingTime;
-  const bookingEndNotPast = bookingVisitAlreadyDone && proposedWorkDays.some((day) => (
-    `${day.date}T${day.start}` >= `${today}T${currentTime}`
-    || (day.end && `${day.date}T${day.end}` >= `${today}T${currentTime}`)
-  ));
 
   function changeMonth(delta) {
     setCursor((current) => {
@@ -327,6 +360,7 @@ export default function ScheduleCalendar() {
     setBookingEndEnabled(Boolean(visitWorkDays[0]?.end));
     setBookingEndTime(visitWorkDays[0]?.end || '');
     setBookingVisitAlreadyDone(false);
+    setBookingCompletedDates([]);
     setBookingTime(visitWorkDays[0]?.start || (selectedDate === today && currentTime > '08:00' ? currentTime : '08:00'));
     const initialCompanyId = visit?.empresa_id;
     const companyUnits = unitsForCompany(initialCompanyId);
@@ -345,6 +379,7 @@ export default function ScheduleCalendar() {
   function chooseRequest(requestId) {
     setBookingRequestId(requestId);
     setBookingVisitAlreadyDone(false);
+    setBookingCompletedDates([]);
     const request = bookableRequests.find((entry) => entry.id === requestId);
     const companyUnits = unitsForCompany(request?.empresa_id);
     const unitId = request?.unidade_id || (companyUnits.length === 1 ? companyUnits[0].id : '');
@@ -379,11 +414,13 @@ export default function ScheduleCalendar() {
     nextDay.setDate(nextDay.getDate() + 1);
     setAdditionalVisitDays((days) => [...days, dateKey(nextDay)]);
     setBookingVisitAlreadyDone(false);
+    setBookingCompletedDates([]);
   }
 
   function changeWorkDay(index, date) {
     setAdditionalVisitDays((days) => days.map((day, dayIndex) => dayIndex === index ? date : day));
     setBookingVisitAlreadyDone(false);
+    setBookingCompletedDates([]);
   }
 
   async function saveBooking(event, confirmVisitRealizada = false) {
@@ -413,8 +450,14 @@ export default function ScheduleCalendar() {
       return;
     }
     const confirmVisit = confirmVisitRealizada || bookingVisitAlreadyDone;
-    if ((confirmVisit && !proposedWorkDaysArePast) || (bookingVisitAlreadyDone && bookingEndNotPast)) {
-      setError('Para concluir uma visita passada, todos os dias e horários precisam estar no passado.');
+    if (confirmVisit && bookingMode === 'request'
+      && (!bookingCompletedDates.length
+        || bookingCompletedDates.some((date) => !proposedWorkDays.some((day) => day.date === date && `${day.date}T${day.start}` < `${today}T${currentTime}`)))) {
+      setError('Selecione pelo menos um dia do agendamento que já tenha começado.');
+      return;
+    }
+    if (confirmVisit && bookingMode === 'manual' && !proposedWorkDaysArePast) {
+      setError('Para concluir uma visita manual, todos os dias e horários precisam estar no passado.');
       return;
     }
     setError('');
@@ -468,6 +511,7 @@ export default function ScheduleCalendar() {
       if (!editingCompletedVisit) {
         requestPayload.status = confirmVisit ? 'Concluída' : 'Agendada';
         requestPayload.visita_realizada = confirmVisit;
+        if (confirmVisit) requestPayload.dias_atendimento_realizados = bookingCompletedDates;
       }
       const response = await api.patch(`/requests/${selectedBookingRequest.id}`, requestPayload);
       setBookingOpen(false);
@@ -536,6 +580,14 @@ export default function ScheduleCalendar() {
 
   async function confirmVisitCompleted(visit) {
     if (saving || !visit) return;
+    if (!visit.manual_visit) {
+      const eligibleDays = workDaysOf(visit).filter((day) => `${day.date}T${day.start}` < `${today}T${currentTime}`);
+      setCompletionVisit(visit);
+      setCompletionDates(eligibleDays.map((day) => day.date));
+      setError('');
+      setSuccess('');
+      return;
+    }
     const name = visit.manual_visit ? visit.empresa_nome : `chamado #${visit.numero}`;
     const question = visit.manual_visit
       ? `Confirmar que a visita de ${name} foi realizada?`
@@ -545,16 +597,37 @@ export default function ScheduleCalendar() {
     setSuccess('');
     setSaving(true);
     try {
-      const response = visit.manual_visit
-        ? await api.patch(`/manual-visits/${visit.id}/conclude`)
-        : await api.patch(`/requests/${visit.id}`, { status: 'Concluída', visita_realizada: true });
+      const response = await api.patch(`/manual-visits/${visit.id}/conclude`);
       await load();
-      if (!visit.manual_visit && response.data.milvus_visita_sincronizada === false) {
+      setSuccess(`Visita de ${visit.empresa_nome} confirmada como concluída.`);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Não foi possível confirmar a visita como realizada.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveConfirmedRequestCompletion(event) {
+    event.preventDefault();
+    if (!completionVisit || !completionDates.length) {
+      setError('Marque pelo menos um dia em que o atendimento foi realizado.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await api.patch(`/requests/${completionVisit.id}`, {
+        status: 'Concluída',
+        visita_realizada: true,
+        dias_atendimento_realizados: completionDates
+      });
+      setCompletionVisit(null);
+      await load();
+      if (response.data.milvus_visita_sincronizada === false) {
         setError('A visita foi concluída no portal, mas o fechamento não foi sincronizado ao Milvus.');
       } else {
-        setSuccess(visit.manual_visit
-          ? `Visita de ${visit.empresa_nome} confirmada como concluída.`
-          : `Visita do chamado #${visit.numero} confirmada como realizada. O pagamento continua pendente até ser confirmado.`);
+        setSuccess(`Chamado #${completionVisit.numero} concluído em ${completionDates.length} dia(s). O pagamento continua pendente até ser confirmado.`);
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Não foi possível confirmar a visita como realizada.');
@@ -607,6 +680,52 @@ export default function ScheduleCalendar() {
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
       {success && <div className="alert alert-success" role="status">{success}</div>}
+
+      {completionVisit && (
+        <div className="checkout-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !saving && setCompletionVisit(null)}>
+          <form className="checkout-modal__dialog schedule-booking-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-days-title" onSubmit={saveConfirmedRequestCompletion}>
+            <div className="checkout-modal__header">
+              <div>
+                <span className="checkout-modal__eyebrow">CONFIRMAR VISITA REALIZADA</span>
+                <h3 id="completion-days-title">Quais dias foram atendidos?</h3>
+                <p>Chamado #{completionVisit.numero}. Selecione as datas realmente trabalhadas; cada uma aparecerá na agenda com o técnico responsável.</p>
+              </div>
+              <button type="button" className="checkout-modal__close" onClick={() => setCompletionVisit(null)} disabled={saving} aria-label="Fechar">×</button>
+            </div>
+            <div className="checkout-modal__body">
+              <fieldset className="checkout-question checkout-question--choice">
+                <legend>Dias do agendamento</legend>
+                <div className="checkout-choice-grid">
+                  {workDaysOf(completionVisit).map((day) => {
+                    const available = `${day.date}T${day.start}` < `${today}T${currentTime}`;
+                    const checked = completionDates.includes(day.date);
+                    return (
+                      <label className={`checkout-choice ${checked ? 'checkout-choice--active' : ''}`} key={day.date}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!available}
+                          onChange={(event) => setCompletionDates((current) => event.target.checked
+                            ? [...current, day.date].sort()
+                            : current.filter((date) => date !== day.date))}
+                        />
+                        <span><strong>{formatDate(day.date)}</strong><small>{available ? 'Atendimento realizado' : 'Data ainda não iniciada'}</small></span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <small className="checkout-field-help">{completionDates.length} dia(s) selecionado(s).</small>
+              </fieldset>
+            </div>
+            <div className="checkout-modal__footer">
+              <button type="button" className="btn btn-outline" onClick={() => setCompletionVisit(null)} disabled={saving}>Cancelar</button>
+              <button type="submit" className="btn btn-primary" disabled={saving || completionDates.length === 0}>
+                {saving ? 'Concluindo…' : 'Concluir visita'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {loading ? (
         <section className="schedule-empty-card"><p>Carregando agenda…</p></section>
@@ -664,7 +783,7 @@ export default function ScheduleCalendar() {
                         <span
                           className={`schedule-event schedule-event--${visitVisualState(visit).kind}`}
                           key={visit.id}
-                          title={`${visit.dias_visita_total > 1 ? `Dia ${visit.dia_visita_index} de ${visit.dias_visita_total} · ` : ''}${visitVisualState(visit).label} · ${timeRangeOf(visit)} · ${visit.descricao}`}
+                          title={`${visit.dias_visita_total > 1 ? `Dia ${visit.dia_visita_index} de ${visit.dias_visita_total} · ` : ''}${visitVisualState(visit).label} · ${timeRangeOf(visit)} · ${visit.descricao}${visit.status === 'Concluída' && visitTechnicianName(visit) ? ` · Técnico: ${visitTechnicianName(visit)}` : ''}`}
                         >
                           <span className="schedule-event__marker" aria-hidden="true">{visitVisualState(visit).icon}</span>
                           <b>{timeRangeOf(visit)}</b> {visit.descricao}
@@ -723,6 +842,7 @@ export default function ScheduleCalendar() {
                         <span className={`schedule-visit__status schedule-visit__status--${visitVisualState(visit).kind}`}>
                           {visit.dias_visita_total > 1 ? `Dia ${visit.dia_visita_index} de ${visit.dias_visita_total} · ` : ''}{visitVisualState(visit).label} · {visit.status}{visit.confirmacao_tecnico === 'confirmada' ? ' · Técnico confirmou' : ''}
                         </span>
+                        {visit.status === 'Concluída' && visitTechnicianName(visit) && <small>Atendido por: {visitTechnicianName(visit)}</small>}
                         {(canEditVisit || canRemoveVisit || canConfirmVisit) && (
                           <div className="schedule-visit__actions">
                             {canEditVisit && <button type="button" onClick={() => openBooking(visit.manual_visit ? 'manual' : 'request', visit)} disabled={saving}>Editar</button>}
@@ -855,11 +975,11 @@ export default function ScheduleCalendar() {
               <div className="schedule-booking-dialog__grid">
                 <label className="form-field">
                   Primeiro dia
-                  <input className="form-input" type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setBookingVisitAlreadyDone(false); }} required />
+                  <input className="form-input" type="date" value={selectedDate} onChange={(event) => { setSelectedDate(event.target.value); setBookingVisitAlreadyDone(false); setBookingCompletedDates([]); }} required />
                 </label>
                 <label className="form-field">
                   Horário de início
-                  <input className="form-input" type="time" value={bookingTime} onChange={(event) => { setBookingTime(event.target.value); setBookingVisitAlreadyDone(false); }} required />
+                  <input className="form-input" type="time" value={bookingTime} onChange={(event) => { setBookingTime(event.target.value); setBookingVisitAlreadyDone(false); setBookingCompletedDates([]); }} required />
                 </label>
               </div>
               {additionalVisitDays.length > 0 && (
@@ -871,7 +991,7 @@ export default function ScheduleCalendar() {
                         Dia {index + 2}
                         <input className="form-input" type="date" value={day} onChange={(event) => changeWorkDay(index, event.target.value)} required />
                       </label>
-                      <button type="button" className="btn btn-outline btn-sm" onClick={() => { setAdditionalVisitDays((days) => days.filter((_, dayIndex) => dayIndex !== index)); setBookingVisitAlreadyDone(false); }} disabled={saving}>
+                      <button type="button" className="btn btn-outline btn-sm" onClick={() => { setAdditionalVisitDays((days) => days.filter((_, dayIndex) => dayIndex !== index)); setBookingVisitAlreadyDone(false); setBookingCompletedDates([]); }} disabled={saving}>
                         Remover
                       </button>
                     </div>
@@ -888,18 +1008,49 @@ export default function ScheduleCalendar() {
               {bookingEndEnabled && (
                 <label className="form-field schedule-booking-dialog__end-time">
                   Horário de fim
-                  <input className="form-input" type="time" value={bookingEndTime} onChange={(event) => { setBookingEndTime(event.target.value); setBookingVisitAlreadyDone(false); }} required />
+                  <input className="form-input" type="time" value={bookingEndTime} onChange={(event) => { setBookingEndTime(event.target.value); setBookingVisitAlreadyDone(false); setBookingCompletedDates([]); }} required />
                 </label>
               )}
               {bookingEndNotAfterStart && <p className="schedule-booking-dialog__conflict">O horário de fim precisa ser depois do início.</p>}
               {hasTimeConflict && <p className="schedule-booking-dialog__conflict">O técnico já tem outra visita nesse horário. Escolha outro horário.</p>}
               {editingVisit?.status === 'Concluída' && <p className="schedule-day-panel__note">{editingVisit.manual_visit ? 'A visita continuará concluída; você está alterando apenas os dados da agenda.' : 'A conclusão, o check-in e o relatório serão mantidos. Você está alterando apenas os dados da agenda.'}</p>}
-              {bookingMode === 'request' && user?.role === 'gestor' && proposedWorkDaysArePast
+              {bookingMode === 'request' && user?.role === 'gestor' && hasPastProposedWorkDay
                 && !['Concluída', 'Cancelada'].includes(editingVisit?.status) && (
                 <label className="schedule-booking-dialog__completed-confirm">
-                  <input type="checkbox" checked={bookingVisitAlreadyDone} onChange={(event) => setBookingVisitAlreadyDone(event.target.checked)} />
-                  <span><strong>A visita já foi realizada?</strong><small>Marque para concluir o chamado. Sem marcar, ele ficará como visita atrasada e pendente.</small></span>
+                  <input type="checkbox" checked={bookingVisitAlreadyDone} onChange={(event) => {
+                    const checked = event.target.checked;
+                    setBookingVisitAlreadyDone(checked);
+                    setBookingCompletedDates(checked
+                      ? proposedWorkDays.filter((day) => `${day.date}T${day.start}` < `${today}T${currentTime}`).map((day) => day.date)
+                      : []);
+                  }} />
+                  <span><strong>A visita já foi realizada?</strong><small>Marque para concluir o chamado e selecione abaixo os dias realmente trabalhados.</small></span>
                 </label>
+              )}
+              {bookingVisitAlreadyDone && bookingMode === 'request' && (
+                <fieldset className="checkout-question checkout-question--choice">
+                  <legend>Dias realmente trabalhados</legend>
+                  <div className="checkout-choice-grid">
+                    {proposedWorkDays.map((day) => {
+                      const available = `${day.date}T${day.start}` < `${today}T${currentTime}`;
+                      const checked = bookingCompletedDates.includes(day.date);
+                      return (
+                        <label className={`checkout-choice ${checked ? 'checkout-choice--active' : ''}`} key={day.date}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={!available}
+                            onChange={(event) => setBookingCompletedDates((current) => event.target.checked
+                              ? [...current, day.date].sort()
+                              : current.filter((date) => date !== day.date))}
+                          />
+                          <span><strong>{formatDate(day.date)}</strong><small>{available ? 'Atendimento realizado' : 'Data ainda não iniciada'}</small></span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <small className="checkout-field-help">{bookingCompletedDates.length} dia(s) selecionado(s).</small>
+                </fieldset>
               )}
               <label className="form-field">
                 Endereço da visita
@@ -910,7 +1061,7 @@ export default function ScheduleCalendar() {
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={closeBooking} disabled={saving}>Cancelar</button>
               {canConcludeScheduledVisit && (
-                <button type="button" className="btn btn-primary" onClick={(event) => saveBooking(event, true)} disabled={saving || !bookingAddress.trim() || !bookingTime || duplicateWorkDays || additionalDayBeforeStart || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart))}>
+                <button type="button" className="btn btn-primary" onClick={(event) => saveBooking(event, true)} disabled={saving || !bookingCompletedDates.length || !bookingAddress.trim() || !bookingTime || duplicateWorkDays || additionalDayBeforeStart || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart))}>
                   {saving ? 'Concluindo visita…' : 'Concluir visita'}
                 </button>
               )}
@@ -919,7 +1070,7 @@ export default function ScheduleCalendar() {
                   {saving ? 'Concluindo visita…' : 'Concluir visita'}
                 </button>
               )}
-              <button type="submit" className="btn btn-primary" disabled={saving || (bookingMode === 'request' && !selectedBookingRequest) || (bookingMode === 'manual' && !manualCompanyName.trim()) || !bookingAddress.trim() || hasTimeConflict || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart)) || bookingEndNotPast}>
+              <button type="submit" className="btn btn-primary" disabled={saving || (bookingMode === 'request' && !selectedBookingRequest) || (bookingMode === 'manual' && !manualCompanyName.trim()) || !bookingAddress.trim() || hasTimeConflict || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart)) || (bookingVisitAlreadyDone && !bookingCompletedDates.length)}>
                 {saving ? 'Salvando agenda…' : bookingVisitAlreadyDone ? 'Concluir visita' : editingVisit ? 'Salvar alterações' : bookingMode === 'manual' ? 'Agendar visita' : 'Confirmar agendamento'}
               </button>
             </div>
