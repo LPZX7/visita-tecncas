@@ -171,7 +171,9 @@ async function criarAcompanhamento({ ticketCodigo, descricao, privado = false })
 
 async function finalizarChamado({ ticketCodigo, servicoRealizado }) {
   const token = getToken();
-  if (!token || !ticketCodigo) return;
+  if (!token || !ticketCodigo || !String(servicoRealizado || '').trim()) {
+    throw new Error('Token, código do chamado e serviços realizados são obrigatórios.');
+  }
 
   const res = await fetch(`${BASE_URL}/chamado/finalizar`, {
     method: 'PUT',
@@ -185,6 +187,15 @@ async function finalizarChamado({ ticketCodigo, servicoRealizado }) {
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Milvus finalizarChamado falhou (${res.status}): ${text.slice(0, 200)}`);
+  }
+  const body = await res.text();
+  try {
+    const data = JSON.parse(body);
+    if (data.status_code && Number(data.status_code) >= 400) {
+      throw new Error(`Milvus recusou o encerramento (${data.status_code}).`);
+    }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
   }
 }
 

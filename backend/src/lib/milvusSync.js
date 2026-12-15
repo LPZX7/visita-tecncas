@@ -507,9 +507,11 @@ async function syncRequestCompletionToMilvus(request, { technician } = {}) {
   if (!process.env.MILVUS_API_TOKEN) return false;
 
   try {
-    const budgets = await db.getBudgets();
-    const aprovado = budgets.find((b) => b.request_id === request.id && b.status === 'Aprovado');
-    const ticketCodigo = request.milvus_codigo || aprovado?.milvus_codigo;
+    let ticketCodigo = request.milvus_codigo;
+    if (!ticketCodigo) {
+      const budgets = await db.getBudgets();
+      ticketCodigo = budgets.find((b) => b.request_id === request.id && b.status === 'Aprovado')?.milvus_codigo;
+    }
     if (!ticketCodigo) return false;
     const relatoTecnico = String(request.relatorio_visita || '').trim();
     if (!relatoTecnico) return false;

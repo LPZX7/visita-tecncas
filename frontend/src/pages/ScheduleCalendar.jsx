@@ -194,6 +194,8 @@ export default function ScheduleCalendar() {
   const [success, setSuccess] = useState('');
   const [completionVisit, setCompletionVisit] = useState(null);
   const [completionDates, setCompletionDates] = useState([]);
+  const [completionServices, setCompletionServices] = useState('');
+  const [bookingServices, setBookingServices] = useState('');
 
   async function load() {
     setLoading(true);
@@ -366,6 +368,7 @@ export default function ScheduleCalendar() {
     setBookingEndEnabled(Boolean(visitWorkDays[0]?.end));
     setBookingEndTime(visitWorkDays[0]?.end || '');
     setBookingVisitAlreadyDone(false);
+    setBookingServices('');
     setBookingCompletedDates([]);
     setBookingTime(visitWorkDays[0]?.start || (selectedDate === today && currentTime > '08:00' ? currentTime : '08:00'));
     const initialCompanyId = visit?.empresa_id;
@@ -457,6 +460,10 @@ export default function ScheduleCalendar() {
       return;
     }
     const confirmVisit = confirmVisitRealizada || bookingVisitAlreadyDone;
+    if (confirmVisit && bookingMode === 'request' && !bookingServices.trim()) {
+      setError('Preencha Serviços realizados antes de concluir.');
+      return;
+    }
     if (confirmVisit && bookingMode === 'request'
       && (!bookingCompletedDates.length
         || bookingCompletedDates.some((date) => !proposedWorkDays.some((day) => day.date === date && `${day.date}T${day.start}` < `${today}T${currentTime}`)))) {
@@ -520,7 +527,10 @@ export default function ScheduleCalendar() {
       } else if (!editingCompletedVisit) {
         requestPayload.status = confirmVisit ? 'Concluída' : 'Agendada';
         requestPayload.visita_realizada = confirmVisit;
-        if (confirmVisit) requestPayload.dias_atendimento_realizados = bookingCompletedDates;
+        if (confirmVisit) {
+          requestPayload.dias_atendimento_realizados = bookingCompletedDates;
+          requestPayload.relatorio_visita = bookingServices.trim();
+        }
       }
       const response = await api.patch(`/requests/${selectedBookingRequest.id}`, requestPayload);
       setBookingOpen(false);
@@ -592,6 +602,7 @@ export default function ScheduleCalendar() {
     if (!visit.manual_visit) {
       const eligibleDays = workDaysOf(visit).filter((day) => `${day.date}T${day.start}` < `${today}T${currentTime}`);
       setCompletionVisit(visit);
+      setCompletionServices('');
       setCompletionDates(eligibleDays.map((day) => day.date));
       setError('');
       setSuccess('');
@@ -618,7 +629,7 @@ export default function ScheduleCalendar() {
 
   async function saveConfirmedRequestCompletion(event) {
     event.preventDefault();
-    if (!completionVisit || !completionDates.length) {
+    if (!completionVisit || !completionDates.length || !completionServices.trim()) {
       setError('Marque pelo menos um dia em que o atendimento foi realizado.');
       return;
     }
@@ -629,6 +640,7 @@ export default function ScheduleCalendar() {
       const response = await api.patch(`/requests/${completionVisit.id}`, {
         status: 'Concluída',
         visita_realizada: true,
+        relatorio_visita: completionServices.trim(),
         dias_atendimento_realizados: completionDates
       });
       setCompletionVisit(null);
@@ -702,6 +714,12 @@ export default function ScheduleCalendar() {
               <button type="button" className="checkout-modal__close" onClick={() => setCompletionVisit(null)} disabled={saving} aria-label="Fechar">×</button>
             </div>
             <div className="checkout-modal__body">
+              <label className="form-field">
+                Serviços realizados *
+                <textarea className="form-textarea" rows="4" maxLength="4000" required value={completionServices}
+                  onChange={(event) => setCompletionServices(event.target.value)} placeholder="Descreva o serviço e o resultado do atendimento." />
+                <small>O texto será enviado ao Milvus para encerrar o chamado.</small>
+              </label>
               <fieldset className="checkout-question checkout-question--choice">
                 <legend>Dias do agendamento</legend>
                 <div className="checkout-choice-grid">
@@ -728,8 +746,8 @@ export default function ScheduleCalendar() {
             </div>
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={() => setCompletionVisit(null)} disabled={saving}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" disabled={saving || completionDates.length === 0}>
-                {saving ? 'Concluindo…' : 'Concluir visita'}
+              <button type="submit" className="btn btn-primary" disabled={saving || completionDates.length === 0 || !completionServices.trim()}>
+                {saving ? 'Enviando e encerrando…' : 'Enviar ao Milvus e concluir'}
               </button>
             </div>
           </form>
@@ -1043,6 +1061,13 @@ export default function ScheduleCalendar() {
                 </label>
               )}
               {bookingVisitAlreadyDone && bookingMode === 'request' && (
+                <label className="form-field">
+                  Serviços realizados *
+                  <textarea className="form-textarea" rows="4" maxLength="4000" value={bookingServices}
+                    onChange={(event) => setBookingServices(event.target.value)} placeholder="Descreva o serviço e o resultado do atendimento." />
+                </label>
+              )}
+              {bookingVisitAlreadyDone && bookingMode === 'request' && (
                 <fieldset className="checkout-question checkout-question--choice">
                   <legend>Dias realmente trabalhados</legend>
                   <div className="checkout-choice-grid">
@@ -1076,7 +1101,7 @@ export default function ScheduleCalendar() {
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={closeBooking} disabled={saving}>Cancelar</button>
               {canConcludeScheduledVisit && (
-                <button type="button" className="btn btn-primary" onClick={(event) => saveBooking(event, true)} disabled={saving || !bookingCompletedDates.length || !bookingAddress.trim() || !bookingTime || duplicateWorkDays || additionalDayBeforeStart || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart))}>
+                <button type="button" className="btn btn-primary" onClick={(event) => saveBooking(event, true)} disabled={saving || !bookingCompletedDates.length || !bookingServices.trim() || !bookingAddress.trim() || !bookingTime || duplicateWorkDays || additionalDayBeforeStart || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart))}>
                   {saving ? 'Concluindo visita…' : 'Concluir visita'}
                 </button>
               )}
@@ -1085,7 +1110,7 @@ export default function ScheduleCalendar() {
                   {saving ? 'Concluindo visita…' : 'Concluir visita'}
                 </button>
               )}
-              <button type="submit" className="btn btn-primary" disabled={saving || (bookingMode === 'request' && !selectedBookingRequest) || (bookingMode === 'manual' && !manualCompanyName.trim()) || !bookingAddress.trim() || hasTimeConflict || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart)) || (bookingVisitAlreadyDone && !bookingCompletedDates.length)}>
+              <button type="submit" className="btn btn-primary" disabled={saving || (bookingMode === 'request' && !selectedBookingRequest) || (bookingMode === 'manual' && !manualCompanyName.trim()) || !bookingAddress.trim() || hasTimeConflict || (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart)) || (bookingVisitAlreadyDone && (!bookingCompletedDates.length || !bookingServices.trim()))}>
                 {saving ? 'Salvando agenda…' : bookingVisitAlreadyDone ? 'Concluir visita' : editingVisit ? 'Salvar alterações' : bookingMode === 'manual' ? 'Agendar visita' : 'Confirmar agendamento'}
               </button>
             </div>

@@ -405,10 +405,23 @@ const STAFF_STATUSES = ['Aberta', 'Agendada', 'Em Atendimento', 'Concluída', 'C
 const TECH_STATUSES = ['Em Atendimento', 'Concluída'];
 
 router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, res, next) => {
+  if (req.body.status !== 'Concluída') return updateRequestRoute(req, res, next);
+  try {
+    const result = await db.withRequestCompletionLock(req.params.id, () => updateRequestRoute(req, res, next));
+    if (result.busy) return res.status(409).json({ error: 'Este chamado já está sendo concluído. Aguarde e atualize a página.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+async function updateRequestRoute(req, res, next) {
   try {
     const request = await db.getRequestById(req.params.id);
     if (!request) {
       return res.status(404).json({ error: 'Solicitação não encontrada' });
+    }
+    if (req.body.status === 'Concluída' && request.status === 'Concluída') {
+      return res.status(409).json({ error: 'Este chamado já está concluído.' });
     }
 
     const technicianBooking = req.user.role === 'tecnico' && req.body.agendar_chamado === true;
@@ -468,6 +481,18 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       req.user.role,
       visita_realizada
     );
+    const completingVisit = status === 'Concluída' && request.status !== 'Concluída';
+    const servicePerformed = typeof relatorio_visita === 'string' ? relatorio_visita.trim() : '';
+    if (completingVisit && (!servicePerformed || servicePerformed.length > 4000)) {
+      return res.status(400).json({ error: 'Preencha Serviços realizados com até 4.000 caracteres antes de concluir.' });
+    }
+    if (completingVisit && !request.milvus_codigo) {
+      return res.status(409).json({ error: 'Vincule o chamado ao Milvus antes de concluir.' });
+    }
+    if (completingVisit && request.milvus_conclusao_enviada_em && request.relatorio_visita !== servicePerformed) {
+      return res.status(409).json({ error: 'Os serviços já foram enviados ao Milvus. Use o mesmo relato para concluir o registro no portal.' });
+    }
+    if (completingVisit) patch.relatorio_visita = servicePerformed;
 
     const executionError = validateVisitExecution(request, status, req.user.role);
     if (executionError) {
@@ -761,8 +786,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       if (!String(destination || '').trim()) {
         return res.status(400).json({ error: 'Informe o endereço de destino da visita.' });
       }
-      patch.relatorio_visita = request.relatorio_visita
-        || `Registro administrativo: ${req.user.role} confirmou que a visita foi realizada em ${slot.date} às ${slot.time}. Relatório técnico não informado.`;
+      patch.relatorio_visita = servicePerformed;
       patch.observacao_final = request.observacao_final
         || `Visita confirmada como realizada por ${req.user.name || req.user.role}.`;
       patch.hora_checkin = request.hora_checkin || new Date().toISOString();
@@ -851,10 +875,22 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       await syncRequestAssigneeToMilvus(request, {
         analyst,
         technician,
-        includeAccompaniment: !agendaMilvusSyncRequested
+        includeAccompaniment: !agendaMilvusSyncRequested && !completingVisit
       });
     }
 
+    if (completingVisit && !request.milvus_conclusao_enviada_em) {
+      const technician = effectiveTechnicianId ? await db.getUserById(effectiveTechnicianId) : null;
+      const sent = await syncRequestCompletionToMilvus({
+        ...request, ...patch, relatorio_visita: servicePerformed
+      }, { technician: technician?.milvus_nome || technician?.nome });
+      if (!sent) {
+        return res.status(502).json({ error: 'Não foi possível enviar os serviços ao Milvus. O chamado continua aberto no portal. Verifique a integração e tente novamente.' });
+      }
+      const sentAt = new Date().toISOString();
+      await db.updateRequest(request.id, { milvus_conclusao_enviada_em: sentAt, relatorio_visita: servicePerformed });
+      patch.milvus_conclusao_enviada_em = sentAt;
+    }
     const updated = technicianBooking
       ? await db.updateRequestForTechnicianBooking(request.id, patch, req.user.sub)
       : await db.updateRequest(request.id, patch);
@@ -944,15 +980,12 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
           administrativeConfirmation: visitaConfirmadaPelaEquipe
         });
 
-        const [milvusSynced] = await Promise.all([
-          syncRequestCompletionToMilvus(updated, {
-            technician: technician?.milvus_nome || technician?.nome
-          }),
+        await Promise.all([
           emailDestino
             ? sendMail({ to: emailDestino, subject: completionEmail.subject, text: completionEmail.text, html: completionEmail.html, signatureUser: visitaConfirmadaPelaEquipe ? signatureUser : technician || signatureUser })
             : Promise.resolve()
         ]);
-        visitaMilvusSync = milvusSynced;
+        visitaMilvusSync = true;
 
         await db.logAudit({
           user: req.user,
@@ -977,7 +1010,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
     if (err.expose) return res.status(err.statusCode || 502).json({ error: err.message });
     next(err);
   }
-});
+}
 
 router.patch('/:id/aprovar-visita', requireRole('tecnico', 'gestor'), async (req, res, next) => {
   try {
@@ -1040,6 +1073,7 @@ router.patch('/:id/desaprovar-visita', requireRole('tecnico', 'gestor'), async (
       confirmacao_tecnico_em: null,
       concluded_at: null,
       relatorio_visita: null,
+      milvus_conclusao_enviada_em: null,
       teve_adicional: false,
       adicional_descricao: null,
       custo_adicional: 0,

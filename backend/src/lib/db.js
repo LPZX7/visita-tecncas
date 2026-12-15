@@ -8,6 +8,12 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined
 });
+const completionLockPool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined,
+  max: 2,
+  idleTimeoutMillis: 1000
+});
 
 const SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS users (
@@ -174,6 +180,7 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_codigo TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_id TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_finalizado BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_conclusao_enviada_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS data_aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS solicitante_email TEXT;
@@ -1215,6 +1222,23 @@ async function updateRequest(id, patch) {
   return getRequestById(id);
 }
 
+async function withRequestCompletionLock(id, action) {
+  const connection = await completionLockPool.connect();
+  let locked = false;
+  try {
+    const result = await connection.query('SELECT pg_try_advisory_lock(73142, hashtext($1)) AS locked', [id]);
+    locked = result.rows[0].locked;
+    if (!locked) return { busy: true };
+    return { value: await action() };
+  } finally {
+    try {
+      if (locked) await connection.query('SELECT pg_advisory_unlock(73142, hashtext($1))', [id]);
+    } finally {
+      connection.release();
+    }
+  }
+}
+
 async function updateRequestForTechnicianBooking(id, patch, technicianId) {
   const changed = await updateRow('requests', id, patch, { bookingTechnicianId: technicianId });
   return changed ? getRequestById(id) : null;
@@ -1618,6 +1642,7 @@ module.exports = {
   updateManualVisit,
   createRequest,
   updateRequest,
+  withRequestCompletionLock,
   updateRequestForTechnicianBooking,
   updateMilvusCompletionFlags,
   deleteRequest,

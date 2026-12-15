@@ -2,8 +2,46 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   atualizarResponsavelChamado,
-  criarChamado
+  criarChamado,
+  finalizarChamado
 } = require('../src/lib/milvus');
+
+test('encerra o ticket com os serviços realizados em uma única chamada', async (t) => {
+  const previousToken = process.env.MILVUS_API_TOKEN;
+  process.env.MILVUS_API_TOKEN = 'token-de-teste';
+  const calls = [];
+  t.mock.method(global, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method, body: JSON.parse(options.body) });
+    return Response.json({ status_code: 200 });
+  });
+  try {
+    await finalizarChamado({ ticketCodigo: '6407', servicoRealizado: 'Cabo substituído e teste aprovado.' });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/chamado\/finalizar$/);
+    assert.equal(calls[0].method, 'PUT');
+    assert.deepEqual(calls[0].body, {
+      chamado_codigo: '6407',
+      chamado_servico_realizado: 'Cabo substituído e teste aprovado.'
+    });
+    await assert.rejects(finalizarChamado({ ticketCodigo: '6407', servicoRealizado: ' ' }));
+    assert.equal(calls.length, 1);
+  } finally {
+    if (previousToken === undefined) delete process.env.MILVUS_API_TOKEN;
+    else process.env.MILVUS_API_TOKEN = previousToken;
+  }
+});
+
+test('rejeita encerramento recusado pelo Milvus', async (t) => {
+  const previousToken = process.env.MILVUS_API_TOKEN;
+  process.env.MILVUS_API_TOKEN = 'token-de-teste';
+  t.mock.method(global, 'fetch', async () => Response.json({ status_code: 422 }));
+  try {
+    await assert.rejects(finalizarChamado({ ticketCodigo: '6407', servicoRealizado: 'Teste realizado.' }), /recusou/);
+  } finally {
+    if (previousToken === undefined) delete process.env.MILVUS_API_TOKEN;
+    else process.env.MILVUS_API_TOKEN = previousToken;
+  }
+});
 
 test('cria o chamado com o e-mail exato do responsável no Milvus', async (t) => {
   const previousToken = process.env.MILVUS_API_TOKEN;

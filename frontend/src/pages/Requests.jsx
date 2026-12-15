@@ -119,6 +119,7 @@ export default function Requests() {
   const [drafts, setDrafts] = useState({});
   const [expanded, setExpanded] = useState({});
   const [checkoutRequest, setCheckoutRequest] = useState(null);
+  const [checkoutManagedDraft, setCheckoutManagedDraft] = useState(null);
   const [checkoutSaving, setCheckoutSaving] = useState(false);
   const [rescheduleRequest, setRescheduleRequest] = useState(null);
   const [rescheduleDay, setRescheduleDay] = useState('');
@@ -328,6 +329,10 @@ export default function Requests() {
     const status = draft.visita_realizada
       ? 'Concluída'
       : (draft.status === 'Aberta' && draft.assigned_technician && hasVisitTime ? 'Agendada' : draft.status);
+    if (status === 'Concluída' && req.status !== 'Concluída') {
+      openCheckout(req, draft);
+      return;
+    }
     setError('');
     setSuccess('');
     try {
@@ -475,16 +480,22 @@ export default function Requests() {
     }
   };
 
-  const openCheckout = (req) => {
+  const openCheckout = (req, managedDraft = null) => {
     setError('');
-    setCheckoutRequest(req);
-    const workDays = scheduledWorkDays(req);
+    const visit = managedDraft ? {
+      ...req,
+      agendado_para: managedDraft.agendado_para,
+      ...(managedDraft.agendado_para !== req.agendado_para ? { agendado_ate: null, dias_visita: [] } : {})
+    } : req;
+    setCheckoutRequest(visit);
+    setCheckoutManagedDraft(managedDraft);
+    const workDays = scheduledWorkDays(visit);
     const today = todayInSaoPaulo();
     const initialAttendedDays = workDays.length === 1 && workDays[0].date <= today
       ? [workDays[0].date]
       : [];
     setCheckoutForm({
-      relatorio_visita: '',
+      relatorio_visita: req.milvus_conclusao_enviada_em ? req.relatorio_visita || '' : '',
       teve_adicional: null,
       adicional_descricao: '',
       custo_adicional: '',
@@ -525,6 +536,13 @@ export default function Requests() {
     setCheckoutSaving(true);
     try {
       const response = await api.patch(`/requests/${checkoutRequest.id}`, {
+        ...(checkoutManagedDraft ? {
+          assigned_analyst: checkoutManagedDraft.assigned_analyst || null,
+          assigned_technician: checkoutManagedDraft.assigned_technician || null,
+          agendado_para: checkoutManagedDraft.agendado_para || null,
+          endereco: checkoutManagedDraft.endereco || '',
+          visita_realizada: Boolean(checkoutManagedDraft.visita_realizada)
+        } : {}),
         status: 'Concluída',
         relatorio_visita: checkoutForm.relatorio_visita.trim(),
         dias_atendimento_realizados: checkoutForm.dias_atendimento_realizados,
@@ -535,6 +553,12 @@ export default function Requests() {
         observacao_final: checkoutForm.observacao_final.trim() || null
       });
       setCheckoutRequest(null);
+      setCheckoutManagedDraft(null);
+      if (checkoutManagedDraft) setDrafts((previous) => {
+        const next = { ...previous };
+        delete next[checkoutRequest.id];
+        return next;
+      });
       setSuccess(response.data.milvus_visita_sincronizada === false
         ? 'Visita concluída no portal e pagamento pendente. O fechamento não foi sincronizado ao Milvus.'
         : 'Visita concluída. O pagamento continua pendente até ser confirmado.');
@@ -1030,12 +1054,12 @@ export default function Requests() {
 
             <div className="checkout-modal__body">
               <div className="checkout-auto-summary">
-                <strong>Relato enviado ao Milvus</strong>
-                <p>Ao concluir, o relato será enviado uma única vez no encerramento do ticket.</p>
+                <strong>Serviços realizados</strong>
+                <p>Preencha o que foi feito e o resultado. Ao concluir, o sistema enviará esse texto ao Milvus e encerrará o ticket.</p>
               </div>
 
               <label className="form-field checkout-question">
-                <span><b>1.</b> O que foi feito e qual foi o resultado do atendimento?</span>
+                <span><b>1.</b> Serviços realizados *</span>
                 <textarea
                   className="form-textarea"
                   rows="4"
@@ -1152,7 +1176,7 @@ export default function Requests() {
             <div className="checkout-modal__footer">
               <button type="button" className="btn btn-outline" onClick={closeCheckout} disabled={checkoutSaving}>Cancelar</button>
               <button type="submit" className="btn btn-primary" disabled={checkoutSaving || !checkoutForm.relatorio_visita.trim() || !checkoutForm.dias_atendimento_realizados.length || checkoutForm.teve_adicional === null || !checkoutForm.confirmar_conclusao}>
-                {checkoutSaving ? 'Finalizando e enviando...' : 'Concluir visita'}
+                {checkoutSaving ? 'Enviando e encerrando…' : 'Enviar ao Milvus e concluir'}
               </button>
             </div>
           </form>
