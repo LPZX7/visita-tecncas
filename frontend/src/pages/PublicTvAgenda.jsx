@@ -16,6 +16,11 @@ function dateKey(date) {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`;
 }
 
+function addCalendarDays(key, count) {
+  const [year, month, day] = key.split('-').map(Number);
+  return dateKey(new Date(Date.UTC(year, month - 1, day + count)));
+}
+
 function buildMonthDays(year, month, today) {
   const firstWeekday = new Date(Date.UTC(year, month, 1)).getUTCDay();
   const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
@@ -77,6 +82,7 @@ export default function PublicTvAgenda() {
     return { year, month: month - 1 };
   });
   const [visits, setVisits] = useState([]);
+  const [upcomingVisits, setUpcomingVisits] = useState([]);
   const [selectedVisit, setSelectedVisit] = useState(null);
   const [selectedDay, setSelectedDay] = useState('');
   const [previewCount, setPreviewCount] = useState(1);
@@ -98,8 +104,10 @@ export default function PublicTvAgenda() {
     return grouped;
   }, [days, visits]);
   const sortedVisits = useMemo(
-    () => [...visits].sort((a, b) => String(a.agendado_para || '').localeCompare(String(b.agendado_para || ''))),
-    [visits]
+    () => upcomingVisits.filter((visit) => visit.status === 'Agendada'
+      && String(visit.agendado_para || '').slice(0, 16) >= `${today}T${clock}`)
+      .sort((a, b) => String(a.agendado_para).localeCompare(String(b.agendado_para))),
+    [upcomingVisits, today, clock]
   );
 
   useEffect(() => {
@@ -146,20 +154,29 @@ export default function PublicTvAgenda() {
       inFlight = true;
       if (active) setRefreshing(true);
       try {
-        const query = new URLSearchParams({ from: visibleFrom, to: visibleTo });
-        const response = await fetch(`/api/public/agenda-tv?${query}`, {
-          method: 'GET',
-          cache: 'no-store',
-          headers: { 'X-Agenda-TV-Key': linkKey }
-        });
+        const fetchPeriod = (from, to) => {
+          const query = new URLSearchParams({ from, to });
+          return fetch(`/api/public/agenda-tv?${query}`, {
+            method: 'GET',
+            cache: 'no-store',
+            headers: { 'X-Agenda-TV-Key': linkKey }
+          });
+        };
+        const [response, upcomingResponse] = await Promise.all([
+          fetchPeriod(visibleFrom, visibleTo),
+          fetchPeriod(today, addCalendarDays(today, 41))
+        ]);
         if (!response.ok) {
           throw new Error(response.status === 404
             ? 'Este link não é válido. Peça um link atualizado ao gestor.'
             : 'Não foi possível atualizar a agenda agora.');
         }
         const data = await response.json();
+        if (!upcomingResponse.ok) throw new Error('Não foi possível atualizar os próximos atendimentos agora.');
+        const upcomingData = await upcomingResponse.json();
         if (active) {
           setVisits(Array.isArray(data.visitas) ? data.visitas : []);
+          setUpcomingVisits(Array.isArray(upcomingData.visitas) ? upcomingData.visitas : []);
           setUpdatedAt(data.atualizado_em || new Date().toISOString());
           setError('');
         }
@@ -186,7 +203,7 @@ export default function PublicTvAgenda() {
       if (originalRobots) originalRobots.content = originalRobotsContent;
       else robots.remove();
     };
-  }, [linkKey, visibleFrom, visibleTo]);
+  }, [linkKey, visibleFrom, visibleTo, today]);
 
   function changeMonth(delta) {
     setCursor((current) => {
@@ -301,9 +318,9 @@ export default function PublicTvAgenda() {
               })}
             </div>
           </section>
-          <aside className="tv-visit-board" aria-label="Lista de visitas do mês">
+          <aside className="tv-visit-board" aria-label="Lista de próximos atendimentos">
             <header className="tv-visit-board__header">
-              <div><span>AGENDA DO MÊS</span><h2>Visitas programadas</h2></div>
+              <div><span>A PARTIR DE AGORA</span><h2>Próximos atendimentos</h2></div>
               <strong>{String(sortedVisits.length).padStart(2, '0')}</strong>
             </header>
             {sortedVisits.length ? (
@@ -331,7 +348,7 @@ export default function PublicTvAgenda() {
                 {sortedVisits.length > 5 && <div className="tv-visit-board__more">+ {sortedVisits.length - 5} outras visitas no calendário</div>}
               </div>
             ) : (
-              <div className="tv-visit-board__empty"><span>✓</span><strong>Nenhuma visita programada</strong><small>Chamados e visitas manuais aparecem aqui automaticamente.</small></div>
+              <div className="tv-visit-board__empty"><span>✓</span><strong>Nenhum próximo atendimento</strong><small>As visitas programadas a partir de agora aparecerão aqui.</small></div>
             )}
           </aside>
           </div>
