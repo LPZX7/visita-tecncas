@@ -6,6 +6,7 @@ import MapLink from '../components/MapLink';
 import SearchableSelect from '../components/SearchableSelect';
 import Pagination from '../components/Pagination';
 import TechnicalRecord from '../components/TechnicalRecord';
+import VisitPhotos from '../components/VisitPhotos';
 
 const PAGE_SIZE = 25;
 
@@ -121,6 +122,7 @@ export default function Requests() {
   const [checkoutRequest, setCheckoutRequest] = useState(null);
   const [checkoutManagedDraft, setCheckoutManagedDraft] = useState(null);
   const [checkoutSaving, setCheckoutSaving] = useState(false);
+  const [checkoutPhotos, setCheckoutPhotos] = useState([]);
   const [rescheduleRequest, setRescheduleRequest] = useState(null);
   const [rescheduleDay, setRescheduleDay] = useState('');
   const [rescheduleTime, setRescheduleTime] = useState('');
@@ -139,6 +141,9 @@ export default function Requests() {
   const [milvusDrafts, setMilvusDrafts] = useState({});
   const [milvusSaving, setMilvusSaving] = useState('');
   const [page, setPage] = useState(1);
+  const [requestSearch, setRequestSearch] = useState('');
+  const [verifyingMilvus, setVerifyingMilvus] = useState('');
+  const [requestHistory, setRequestHistory] = useState({});
   const [liberado, setLiberado] = useState(null);
   const [checkingLiberacao, setCheckingLiberacao] = useState(false);
   const [highlightedRequestId, setHighlightedRequestId] = useState('');
@@ -501,6 +506,7 @@ export default function Requests() {
 
   const openCheckout = (req, managedDraft = null) => {
     setError('');
+    setCheckoutPhotos([]);
     const visit = managedDraft ? {
       ...req,
       agendado_para: managedDraft.agendado_para,
@@ -564,6 +570,7 @@ export default function Requests() {
         } : {}),
         status: 'Concluída',
         relatorio_visita: checkoutForm.relatorio_visita.trim(),
+        fotos_atendimento: checkoutPhotos,
         dias_atendimento_realizados: checkoutForm.dias_atendimento_realizados,
         confirmar_visita_atrasada: !checkoutRequest.hora_checkin && isPastSchedule(checkoutRequest.agendado_para),
         teve_adicional: checkoutForm.teve_adicional,
@@ -595,6 +602,14 @@ export default function Requests() {
   const sameReschedule = proposedReschedule === rescheduleRequest?.agendado_para;
   const rescheduleTimeFitsAvailability = Boolean(!rescheduleUnavailable && rescheduleTime);
   const checkoutWorkDays = scheduledWorkDays(checkoutRequest);
+  const filteredRequests = requests.filter((request) => {
+    const query = requestSearch.trim().toLocaleLowerCase('pt-BR');
+    if (!query) return true;
+    const company = companies.find((entry) => entry.id === request.empresa_id);
+    const unit = units.find((entry) => entry.id === request.unidade_id);
+    return [request.numero, request.milvus_codigo, request.descricao, company?.razao_social, company?.nome_fantasia, company?.cnpj, unit?.nome, unit?.endereco]
+      .some((value) => String(value || '').toLocaleLowerCase('pt-BR').includes(query));
+  });
 
   return (
     <div>
@@ -707,6 +722,11 @@ export default function Requests() {
         </form>
       )}
 
+      <label className="form-field" style={{ marginBottom: 16 }}>
+        Buscar chamado, empresa ou filial
+        <input className="form-input" value={requestSearch} onChange={(event) => { setRequestSearch(event.target.value); setPage(1); }}
+          placeholder="Nome, CNPJ, endereço ou número do chamado" />
+      </label>
       <table className="data-table">
         <thead>
           <tr>
@@ -721,7 +741,7 @@ export default function Requests() {
           </tr>
         </thead>
         <tbody>
-          {requests.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((req) => {
+          {filteredRequests.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((req) => {
             const draft = draftFor(req);
             const isMine = req.assigned_technician === user?.id;
             const isOpen = !!expanded[req.id];
@@ -1033,6 +1053,44 @@ export default function Requests() {
                             <TechnicalRecord value={req.registro_tecnico || req.relatorio_visita} />
                           </div>
                         )}
+                        {canManage && (
+                          <details onToggle={async (event) => {
+                            if (!event.currentTarget.open || requestHistory[req.id]) return;
+                            try {
+                              const { data } = await api.get(`/audit/chamado/${req.id}`);
+                              setRequestHistory((previous) => ({ ...previous, [req.id]: data }));
+                            } catch { setError('Não foi possível carregar o histórico do chamado.'); }
+                          }}>
+                            <summary>Histórico de alterações</summary>
+                            {requestHistory[req.id]?.length === 0 && <p>Nenhuma alteração registrada.</p>}
+                            {requestHistory[req.id]?.map((entry) => <p key={entry.id}>
+                              {formatDateTime(entry.criado_em)} · {entry.user_nome || 'Sistema'} · {entry.detalhes || entry.acao}
+                            </p>)}
+                          </details>
+                        )}
+                        {req.status === 'Concluída' && req.milvus_codigo && (
+                          <div className="detail-muted">
+                            <p>{req.milvus_conclusao_enviada_em
+                              ? `✓ Encerramento enviado ao Milvus em ${formatDateTime(req.milvus_conclusao_enviada_em)}.`
+                              : 'Encerramento anterior sem confirmação de envio ao Milvus.'}</p>
+                            {!req.milvus_conclusao_enviada_em && (isTech || isGestor) && req.relatorio_visita && (
+                              <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(verifyingMilvus)} onClick={async () => {
+                                setVerifyingMilvus(req.id); setError(''); setSuccess('');
+                                try {
+                                  await api.post(`/requests/${req.id}/verificar-encerramento-milvus`);
+                                  setSuccess('Encerramento verificado no Milvus.');
+                                  load();
+                                } catch (err) { setError(err.response?.data?.error || 'Não foi possível verificar o Milvus.'); }
+                                finally { setVerifyingMilvus(''); }
+                              }}>Verificar e recuperar envio</button>
+                            )}
+                          </div>
+                        )}
+                        {Array.isArray(req.fotos_atendimento) && req.fotos_atendimento.length > 0 && (
+                          <div className="row-actions">
+                            {req.fotos_atendimento.map((photo, index) => <img key={index} src={photo} alt={`Foto do atendimento ${index + 1}`} style={{ width: 110, height: 80, objectFit: 'cover' }} />)}
+                          </div>
+                        )}
                         {req.status === 'Concluída' && (user?.role === 'cliente' || canManage) && (
                           <div className="row-actions" style={{ marginTop: 12 }}>
                             <button type="button" className="btn btn-outline btn-sm" onClick={() => navigate(`/visitas/${req.id}/termo`)}>
@@ -1054,7 +1112,7 @@ export default function Requests() {
           })}
         </tbody>
       </table>
-      <Pagination page={page} totalPages={Math.max(1, Math.ceil(requests.length / PAGE_SIZE))} onChange={setPage} />
+      <Pagination page={page} totalPages={Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE))} onChange={setPage} />
 
       {checkoutRequest && (
         <div className="checkout-modal" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && closeCheckout()}>
@@ -1088,6 +1146,7 @@ export default function Requests() {
                   required
                 />
               </label>
+              <VisitPhotos value={checkoutPhotos} onChange={setCheckoutPhotos} onError={setError} />
 
               <fieldset className="checkout-question checkout-question--choice">
                 <legend><b>2.</b> Em quais dias o atendimento foi realizado?</legend>

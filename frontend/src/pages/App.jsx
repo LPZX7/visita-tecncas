@@ -17,6 +17,8 @@ import Users from './Users';
 import Profile from './Profile';
 import AuditLog from './AuditLog';
 import MilvusImport from './MilvusImport';
+import MilvusIntegration from './MilvusIntegration';
+import TodayVisits from './TodayVisits';
 import Contracts from './Contracts';
 import Reports from './Reports';
 import ApproveBudget from './ApproveBudget';
@@ -78,6 +80,7 @@ export default function App() {
       { to: '/contracts', label: 'Contratos' }
     ];
     if (role === 'tecnico') return [
+      { to: '/minha-agenda', label: 'Minha agenda de hoje' },
       { to: '/agenda', label: 'Agenda' },
       { to: '/dashboard', label: 'Painel' },
       { to: '/requests', label: 'Chamados' },
@@ -101,7 +104,8 @@ export default function App() {
       empresaGroup,
       { to: '/equipments', label: 'Equipamentos' },
       { to: '/users', label: 'Usuários' },
-      { to: '/milvus-import', label: 'Importar Milvus' }
+      { to: '/milvus-import', label: 'Importar Milvus' },
+      { to: '/integracao-milvus', label: 'Integração Milvus' }
     ];
     if (role === 'gestor') return [
       {
@@ -121,6 +125,7 @@ export default function App() {
       { to: '/parts', label: 'Peças' },
       { to: '/users', label: 'Usuários' },
       { to: '/milvus-import', label: 'Importar Milvus' },
+      { to: '/integracao-milvus', label: 'Integração Milvus' },
       { to: '/auditoria', label: 'Auditoria' }
     ];
     return [{ to: '/login', label: 'Login' }];
@@ -223,6 +228,8 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/minha-agenda" element={<ProtectedRoute allowedRoles={['tecnico']}><TodayVisits /></ProtectedRoute>} />
+          <Route path="/integracao-milvus" element={<ProtectedRoute allowedRoles={['gestor', 'analista']}><MilvusIntegration /></ProtectedRoute>} />
           <Route
             path="/agenda"
             element={

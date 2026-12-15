@@ -1,4 +1,5 @@
 const express = require('express');
+const { randomUUID } = require('crypto');
 const db = require('../lib/db');
 const { verifyToken, requireRole } = require('../lib/auth');
 const { syncMilvusChamados } = require('../lib/milvusSync');
@@ -18,12 +19,24 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.post('/sync', async (req, res, next) => {
+router.get('/historico', async (req, res, next) => {
   try {
-    const result = await syncMilvusChamados();
-    res.json(result);
+    res.json(await db.getMilvusSyncRuns());
   } catch (err) {
     next(err);
+  }
+});
+
+router.post('/sync', async (req, res, next) => {
+  const run = { id: randomUUID(), iniciado_em: new Date().toISOString(), status: 'executando' };
+  try {
+    await db.saveMilvusSyncRun(run);
+    const result = await syncMilvusChamados();
+    await db.saveMilvusSyncRun({ ...run, terminado_em: new Date().toISOString(), status: 'sucesso', resultado: result });
+    res.json(result);
+  } catch (err) {
+    await db.saveMilvusSyncRun({ ...run, terminado_em: new Date().toISOString(), status: 'falha', erro: 'Falha na consulta ou importação do Milvus.' }).catch(() => {});
+    res.status(err.expose ? err.statusCode || 502 : 502).json({ error: err.expose ? err.message : 'Não foi possível sincronizar o Milvus. Consulte o histórico de integração.' });
   }
 });
 

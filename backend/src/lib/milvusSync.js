@@ -23,6 +23,18 @@ function milvusError(message, statusCode = 502) {
 }
 
 async function syncMilvusChamados() {
+  const result = await db.withRequestCompletionLock('milvus-ticket-sync', runMilvusTicketSync);
+  if (result.busy) {
+    const error = new Error('Uma sincronização do Milvus já está em andamento.');
+    error.statusCode = 409;
+    error.expose = true;
+    throw error;
+  }
+  return result.value;
+}
+
+async function runMilvusTicketSync() {
+  if (!process.env.MILVUS_API_TOKEN) throw milvusError('A integração com o Milvus não está configurada.', 503);
   const lista = await listarChamadosVisitaTecnica();
   const validTickets = lista.filter((ticket) => ticket.codigo !== undefined && ticket.codigo !== null);
   const completionFlags = validTickets.flatMap((ticket) => {

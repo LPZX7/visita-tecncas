@@ -54,6 +54,30 @@ router.get('/team', requireRole('gestor', 'analista'), async (req, res, next) =>
   }
 });
 
+router.get('/distribution', requireRole('gestor', 'analista'), async (req, res, next) => {
+  try {
+    const date = String(req.query.date || todayInSaoPaulo());
+    if (!isValidDateKey(date)) return res.status(400).json({ error: 'Data inválida.' });
+    const time = String(req.query.time || '');
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return res.status(400).json({ error: 'Horário inválido.' });
+    const end = String(req.query.end || '');
+    if (end && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(end) || end <= time)) return res.status(400).json({ error: 'Horário de fim inválido.' });
+    const except = String(req.query.except || '');
+    const technicians = (await db.getUsers()).filter((user) => user.role === 'tecnico' && user.ativo);
+    const rows = await Promise.all(technicians.map(async (user) => {
+      const [blocked, bookings, conflict] = await Promise.all([
+        db.getTechnicianUnavailabilityForDate(user.id, date),
+        db.getTechnicianBookingsForDate(user.id, date),
+        time ? db.getTechnicianBookingAt(user.id, `${date}T${time}`, end ? `${date}T${end}` : null, except) : Promise.resolve(null)
+      ]);
+      return { id: user.id, nome: user.nome, indisponivel: Boolean(blocked), ocupado: Boolean(conflict), visitas: bookings.length };
+    }));
+    res.json(rows);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/team/:technicianId', requireRole('gestor', 'analista'), async (req, res, next) => {
   try {
     const technician = await findActiveTechnician(req.params.technicianId, res);

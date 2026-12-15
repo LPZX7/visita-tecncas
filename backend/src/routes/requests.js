@@ -449,6 +449,7 @@ async function updateRequestRoute(req, res, next) {
       dias_atendimento_realizados,
       endereco,
       relatorio_visita,
+      fotos_atendimento,
       teve_adicional,
       adicional_descricao,
       custo_adicional,
@@ -489,6 +490,14 @@ async function updateRequestRoute(req, res, next) {
     }
     if (completingVisit && !request.milvus_codigo) {
       return res.status(409).json({ error: 'Vincule o chamado ao Milvus antes de concluir.' });
+    }
+    if (fotos_atendimento !== undefined) {
+      if (!completingVisit || !Array.isArray(fotos_atendimento) || fotos_atendimento.length > 3
+        || fotos_atendimento.some((photo) => typeof photo !== 'string' || !/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))
+        || fotos_atendimento.join('').length > 750000) {
+        return res.status(400).json({ error: 'Envie até 3 fotos JPEG ou PNG, com tamanho total de até 750 KB.' });
+      }
+      patch.fotos_atendimento = fotos_atendimento;
     }
     if (completingVisit && request.milvus_conclusao_enviada_em && request.relatorio_visita !== servicePerformed) {
       return res.status(409).json({ error: 'Os serviços já foram enviados ao Milvus. Use o mesmo relato para concluir o registro no portal.' });
@@ -1012,6 +1021,37 @@ async function updateRequestRoute(req, res, next) {
     next(err);
   }
 }
+
+router.post('/:id/verificar-encerramento-milvus', requireRole('tecnico', 'gestor'), async (req, res, next) => {
+  try {
+    const result = await db.withRequestCompletionLock(req.params.id, async () => {
+      const request = await db.getRequestById(req.params.id);
+      if (!request) return { code: 404, error: 'Chamado não encontrado.' };
+      if (req.user.role === 'tecnico' && request.assigned_technician !== req.user.sub) return { code: 403, error: 'Acesso negado.' };
+      if (request.status !== 'Concluída' || !request.milvus_codigo || !request.relatorio_visita) {
+        return { code: 409, error: 'O chamado precisa estar concluído e vinculado ao Milvus, com serviços realizados.' };
+      }
+      if (request.milvus_conclusao_enviada_em) return { request };
+      const { buscarChamadoPorCodigo } = require('../lib/milvus');
+      const { getMilvusCompletion } = require('../lib/milvusTicketStatus');
+      const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
+      const completed = getMilvusCompletion(ticket?.status);
+      if (completed === null) return { code: 502, error: 'Não foi possível confirmar a situação do ticket no Milvus.' };
+      if (!completed) {
+        const sent = await syncRequestCompletionToMilvus(request, { technician: req.user.name });
+        if (!sent) return { code: 502, error: 'O Milvus não confirmou o encerramento.' };
+      }
+      const updated = await db.updateRequest(request.id, { milvus_conclusao_enviada_em: new Date().toISOString() });
+      await db.logAudit({ user: req.user, acao: 'encerramento_milvus_verificado', entidade: 'request', entidade_id: request.id, detalhes: `Chamado #${request.numero}: encerramento verificado no Milvus.` });
+      return { request: updated };
+    });
+    if (result.busy) return res.status(409).json({ error: 'O chamado está sendo processado. Tente novamente.' });
+    if (result.value.error) return res.status(result.value.code).json({ error: result.value.error });
+    res.json(result.value.request);
+  } catch (err) {
+    res.status(502).json({ error: 'Não foi possível consultar o encerramento no Milvus. Tente novamente.' });
+  }
+});
 
 router.patch('/:id/aprovar-visita', requireRole('tecnico', 'gestor'), async (req, res, next) => {
   try {

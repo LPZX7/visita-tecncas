@@ -218,6 +218,7 @@ module.exports = {
   listarClientes,
   buscarClientePorDocumento,
   buscarChamadoPorCodigo,
+  buscarChamadoPorCodigo,
   criarChamado,
   atualizarResponsavelChamado,
   criarAcompanhamento,

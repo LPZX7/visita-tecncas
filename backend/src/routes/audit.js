@@ -5,6 +5,14 @@ const { verifyToken, requireRole } = require('../lib/auth');
 const router = express.Router();
 router.use(verifyToken);
 
+router.get('/chamado/:id', requireRole('analista', 'gestor'), async (req, res, next) => {
+  try {
+    res.json(await db.getRequestAuditLog(req.params.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/', requireRole('analista', 'gestor'), async (req, res, next) => {
   try {
     const page = Math.max(1, Number(req.query.page) || 1);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api';
 import { getUser } from '../utils/auth';
+import VisitPhotos from '../components/VisitPhotos';
 import './ScheduleCalendar.css';
 
 const WEEKDAYS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -103,6 +104,7 @@ function unitAddress(unit) {
 
 function visitVisualState(visit) {
   if (visit.status === 'Concluída') return { kind: 'completed', icon: '✓', label: 'Realizada' };
+  if (visit.status === 'Em Atendimento') return { kind: 'pending', icon: '●', label: 'Em atendimento' };
   const scheduledAt = String(visit.agendado_para || '').slice(0, 16);
   if (scheduledAt && scheduledAt < `${todayKey()}T${currentTimeInSaoPaulo()}`) {
     return { kind: 'overdue', icon: '⚠️', label: 'Atrasada' };
@@ -196,6 +198,23 @@ export default function ScheduleCalendar() {
   const [completionDates, setCompletionDates] = useState([]);
   const [completionServices, setCompletionServices] = useState('');
   const [bookingServices, setBookingServices] = useState('');
+  const [completionPhotos, setCompletionPhotos] = useState([]);
+  const [bookingPhotos, setBookingPhotos] = useState([]);
+  const [distribution, setDistribution] = useState([]);
+  const [companyFilter, setCompanyFilter] = useState('');
+  const [unitFilter, setUnitFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+
+  useEffect(() => {
+    if (!canManage || !bookingOpen || !selectedDate) return;
+    let active = true;
+    api.get('/technician-availability/distribution', { params: {
+      date: selectedDate, time: bookingTime, end: bookingEndEnabled ? bookingEndTime : '', except: editingVisit?.id || bookingRequestId || ''
+    } })
+      .then(({ data }) => { if (active) setDistribution(data); })
+      .catch(() => { if (active) setDistribution([]); });
+    return () => { active = false; };
+  }, [canManage, bookingOpen, selectedDate, bookingTime, bookingEndEnabled, bookingEndTime, editingVisit, bookingRequestId]);
 
   async function load() {
     setLoading(true);
@@ -285,13 +304,18 @@ export default function ScheduleCalendar() {
       && !visit.agenda_oculta
     )).flatMap(visitsForWorkDays)
   ], [requests, manualVisits, selectedTechnicianId]);
-  const visitsByDate = useMemo(() => technicianVisits.reduce((result, visit) => {
+  const filteredVisits = useMemo(() => technicianVisits.filter((visit) => (
+    (!companyFilter || String(visit.empresa_id || '') === companyFilter)
+    && (!unitFilter || String(visit.unidade_id || '') === unitFilter)
+    && (!statusFilter || visit.status === statusFilter)
+  )), [technicianVisits, companyFilter, unitFilter, statusFilter]);
+  const visitsByDate = useMemo(() => filteredVisits.reduce((result, visit) => {
     const day = String(visit.agendado_para).slice(0, 10);
     result[day] ||= [];
     result[day].push(visit);
     result[day].sort((a, b) => String(a.agendado_para).localeCompare(String(b.agendado_para)));
     return result;
-  }, {}), [technicianVisits]);
+  }, {}), [filteredVisits]);
   const dayVisits = visitsByDate[selectedDate] || [];
   const selectedDateUnavailable = blockedDateSet.has(selectedDate);
   const bookableRequests = [...availableRequests, ...requests.filter((request) => (
@@ -369,6 +393,7 @@ export default function ScheduleCalendar() {
     setBookingEndTime(visitWorkDays[0]?.end || '');
     setBookingVisitAlreadyDone(false);
     setBookingServices('');
+    setBookingPhotos([]);
     setBookingCompletedDates([]);
     setBookingTime(visitWorkDays[0]?.start || (selectedDate === today && currentTime > '08:00' ? currentTime : '08:00'));
     const initialCompanyId = visit?.empresa_id;
@@ -530,6 +555,7 @@ export default function ScheduleCalendar() {
         if (confirmVisit) {
           requestPayload.dias_atendimento_realizados = bookingCompletedDates;
           requestPayload.relatorio_visita = bookingServices.trim();
+          requestPayload.fotos_atendimento = bookingPhotos;
         }
       }
       const response = await api.patch(`/requests/${selectedBookingRequest.id}`, requestPayload);
@@ -603,6 +629,7 @@ export default function ScheduleCalendar() {
       const eligibleDays = workDaysOf(visit).filter((day) => `${day.date}T${day.start}` < `${today}T${currentTime}`);
       setCompletionVisit(visit);
       setCompletionServices('');
+      setCompletionPhotos([]);
       setCompletionDates(eligibleDays.map((day) => day.date));
       setError('');
       setSuccess('');
@@ -641,6 +668,7 @@ export default function ScheduleCalendar() {
         status: 'Concluída',
         visita_realizada: true,
         relatorio_visita: completionServices.trim(),
+        fotos_atendimento: completionPhotos,
         dias_atendimento_realizados: completionDates
       });
       setCompletionVisit(null);
@@ -671,6 +699,7 @@ export default function ScheduleCalendar() {
               {syncingTickets ? 'Buscando chamados…' : 'Buscar chamados do Milvus'}
             </button>
             <Link className="btn btn-outline btn-sm" to="/milvus-import">Revisar chamados pendentes</Link>
+            <Link className="btn btn-outline btn-sm" to="/integracao-milvus">Painel da integração</Link>
           </div>}
         </div>
         {canManage && (
@@ -688,6 +717,10 @@ export default function ScheduleCalendar() {
                 return (
                   <option key={technician.id} value={technician.id}>
                     {technician.milvus_nome || technician.nome}{hasMilvusLink ? '' : ' · vínculo Milvus pendente'}
+                    {distribution.find((entry) => entry.id === technician.id) && (() => {
+                      const entry = distribution.find((item) => item.id === technician.id);
+                      return entry.indisponivel ? ' · Indisponível' : entry.ocupado ? ' · Ocupado no horário' : ` · Livre no horário · ${entry.visitas} visita(s) no dia`;
+                    })()}
                   </option>
                 );
               })}
@@ -701,6 +734,19 @@ export default function ScheduleCalendar() {
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
       {success && <div className="alert alert-success" role="status">{success}</div>}
+      <div className="row-actions" style={{ marginBottom: 16 }}>
+        <label>Empresa <select className="form-select" value={companyFilter} onChange={(event) => { setCompanyFilter(event.target.value); setUnitFilter(''); }}>
+          <option value="">Todas</option>
+          {companies.map((company) => <option key={company.id} value={company.id}>{companyDisplayName(company)}</option>)}
+        </select></label>
+        <label>Filial <select className="form-select" value={unitFilter} onChange={(event) => setUnitFilter(event.target.value)}>
+          <option value="">Todas</option>
+          {units.filter((unit) => !companyFilter || unit.empresa_id === companyFilter).map((unit) => <option key={unit.id} value={unit.id}>{unit.nome}</option>)}
+        </select></label>
+        <label>Situação <select className="form-select" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          <option value="">Todas</option><option value="Agendada">Programada</option><option value="Em Atendimento">Em atendimento</option><option value="Concluída">Realizada</option>
+        </select></label>
+      </div>
 
       {completionVisit && (
         <div className="checkout-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !saving && setCompletionVisit(null)}>
@@ -720,6 +766,7 @@ export default function ScheduleCalendar() {
                   onChange={(event) => setCompletionServices(event.target.value)} placeholder="Descreva o serviço e o resultado do atendimento." />
                 <small>O texto será enviado ao Milvus para encerrar o chamado.</small>
               </label>
+              <VisitPhotos value={completionPhotos} onChange={setCompletionPhotos} onError={setError} />
               <fieldset className="checkout-question checkout-question--choice">
                 <legend>Dias do agendamento</legend>
                 <div className="checkout-choice-grid">
@@ -918,6 +965,16 @@ export default function ScheduleCalendar() {
               <button type="button" className="checkout-modal__close" onClick={closeBooking} aria-label="Fechar">×</button>
             </div>
             <div className="checkout-modal__body">
+              {canManage && distribution.length > 0 && (
+                <label className="form-field">
+                  Técnico para este horário
+                  <select className="form-select" value={selectedTechnicianId} onChange={(event) => setSelectedTechnicianId(event.target.value)}>
+                    {distribution.map((entry) => <option key={entry.id} value={entry.id} disabled={entry.indisponivel || entry.ocupado}>
+                      {entry.nome} · {entry.indisponivel ? 'Indisponível' : entry.ocupado ? 'Ocupado' : 'Livre'} · {entry.visitas} visita(s)
+                    </option>)}
+                  </select>
+                </label>
+              )}
               {bookingMode === 'manual' ? (
                 <>
                   <label className="form-field">
@@ -1067,6 +1124,7 @@ export default function ScheduleCalendar() {
                     onChange={(event) => setBookingServices(event.target.value)} placeholder="Descreva o serviço e o resultado do atendimento." />
                 </label>
               )}
+              {bookingVisitAlreadyDone && bookingMode === 'request' && <VisitPhotos value={bookingPhotos} onChange={setBookingPhotos} onError={setError} />}
               {bookingVisitAlreadyDone && bookingMode === 'request' && (
                 <fieldset className="checkout-question checkout-question--choice">
                   <legend>Dias realmente trabalhados</legend>

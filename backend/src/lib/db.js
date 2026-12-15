@@ -342,6 +342,27 @@ const SCHEMA_SQL = `
 
   CREATE INDEX IF NOT EXISTS idx_visita_aceites_codigo ON visita_aceites(codigo_validacao);
 
+  CREATE TABLE IF NOT EXISTS milvus_sync_runs (
+    id TEXT PRIMARY KEY,
+    iniciado_em TEXT NOT NULL,
+    terminado_em TEXT,
+    status TEXT NOT NULL,
+    resultado JSONB NOT NULL DEFAULT '{}'::jsonb,
+    erro TEXT
+  );
+  ALTER TABLE milvus_sync_runs ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON TABLE milvus_sync_runs FROM PUBLIC, anon, authenticated, service_role;
+  DO $$
+  BEGIN
+    IF NOT EXISTS (
+      SELECT 1 FROM requests WHERE milvus_codigo IS NOT NULL
+      GROUP BY milvus_codigo HAVING COUNT(*) > 1
+    ) THEN
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_requests_milvus_codigo_unico
+        ON requests(milvus_codigo) WHERE milvus_codigo IS NOT NULL;
+    END IF;
+  END; $$;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS fotos_atendimento JSONB NOT NULL DEFAULT '[]'::jsonb;
   CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY,
     user_id TEXT,
@@ -526,7 +547,7 @@ async function updateRow(table, id, patch, { touchUpdatedAt = true, executor = p
   const keys = Object.keys(fields);
   if (keys.length === 0) return;
 
-  const jsonbFields = new Set(['dias_visita', 'dias_atendimento_realizados']);
+  const jsonbFields = new Set(['dias_visita', 'dias_atendimento_realizados', 'fotos_atendimento']);
   const setClause = keys.map((key, idx) => `${key} = $${idx + 1}${jsonbFields.has(key) ? '::jsonb' : ''}`).join(', ');
   const values = keys.map((key) => {
     if (fields[key] === undefined) return null;
@@ -1460,6 +1481,21 @@ async function getMilvusPendentesByCodigos(codigos) {
   return rows.map((r) => r.milvus_codigo);
 }
 
+async function saveMilvusSyncRun(run) {
+  await pool.query(
+    `INSERT INTO milvus_sync_runs (id, iniciado_em, terminado_em, status, resultado, erro)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+     ON CONFLICT (id) DO UPDATE SET terminado_em = EXCLUDED.terminado_em,
+       status = EXCLUDED.status, resultado = EXCLUDED.resultado, erro = EXCLUDED.erro`,
+    [run.id, run.iniciado_em, run.terminado_em || null, run.status, JSON.stringify(run.resultado || {}), run.erro || null]
+  );
+}
+
+async function getMilvusSyncRuns() {
+  const { rows } = await pool.query('SELECT * FROM milvus_sync_runs ORDER BY iniciado_em DESC LIMIT 10');
+  return rows;
+}
+
 async function createMilvusPendente(data) {
   const row = {
     id: uuid(),
@@ -1581,6 +1617,14 @@ async function getAuditLog({ page = 1, pageSize = 50 } = {}) {
   return { items: rows, total: Number(countRows[0].count) };
 }
 
+async function getRequestAuditLog(id) {
+  const { rows } = await pool.query(
+    `SELECT id, user_nome, acao, detalhes, criado_em FROM audit_log
+     WHERE entidade = 'request' AND entidade_id = $1 ORDER BY criado_em DESC LIMIT 100`, [id]
+  );
+  return rows;
+}
+
 async function clearAuditLog() {
   await pool.query('DELETE FROM audit_log');
 }
@@ -1662,12 +1706,15 @@ module.exports = {
   markNotificationsRead,
   logAudit,
   getAuditLog,
+  getRequestAuditLog,
   clearAuditLog,
   getVisitaAceiteByRequestId,
   getVisitaAceiteByCodigo,
   createVisitaAceite,
   deleteVisitaAceiteByRequestId,
   getMilvusPendentesByCodigos,
+  saveMilvusSyncRun,
+  getMilvusSyncRuns,
   createMilvusPendente,
   getMilvusPendentes,
   getMilvusPendenteById,

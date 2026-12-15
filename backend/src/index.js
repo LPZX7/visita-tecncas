@@ -7,6 +7,8 @@ const helmet = require('helmet');
 const routes = require('./routes');
 const { initDb } = require('./lib/db');
 const { syncMilvusChamados, syncMilvusClientes } = require('./lib/milvusSync');
+const { saveMilvusSyncRun } = require('./lib/db');
+const { randomUUID } = require('crypto');
 
 const isProduction = process.env.NODE_ENV === 'production';
 if (isProduction && (!process.env.JWT_SECRET || process.env.JWT_SECRET === 'change-me-in-production')) {
@@ -91,14 +93,19 @@ const port = process.env.PORT || 4100;
     });
 
     if (process.env.MILVUS_API_TOKEN) {
-      const runMilvusSync = () => {
-        syncMilvusChamados()
-          .then((r) => {
+      const runMilvusSync = async () => {
+        const run = { id: randomUUID(), iniciado_em: new Date().toISOString(), status: 'executando' };
+        try {
+          await saveMilvusSyncRun(run);
+          const r = await syncMilvusChamados();
+          await saveMilvusSyncRun({ ...run, status: 'sucesso', terminado_em: new Date().toISOString(), resultado: r });
             if (r.novos > 0 || r.importados_automaticamente > 0) {
               console.log(`[milvus] ${r.novos} novo(s), ${r.importados_automaticamente} importado(s) automaticamente e ${r.aguardando_revisao} aguardando revisão.`);
             }
-          })
-          .catch((err) => console.error('[milvus] Falha na sincronização:', err.message));
+        } catch (err) {
+          console.error('[milvus] Falha na sincronização:', err.message);
+          await saveMilvusSyncRun({ ...run, status: 'falha', terminado_em: new Date().toISOString(), erro: 'Falha na consulta ou importação do Milvus.' }).catch(() => {});
+        }
       };
 
       const runMilvusClientSync = async () => {

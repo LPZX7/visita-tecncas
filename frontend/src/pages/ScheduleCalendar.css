@@ -115,7 +115,7 @@
 .schedule-event__marker { flex: 0 0 auto; font-size: .68rem; font-weight: 900; }
 .schedule-event--completed { border-left-color: #21834c; color: #17603a; background: #e7f6eb; }
 .schedule-event--pending { border-left-color: #d79a15; color: #76510a; background: #fff7df; }
-.schedule-event--overdue { border-left-color: #d95b27; color: #8a351b; background: #fff0e8; }
+.schedule-event--overdue { border-left-color: #c73535; color: #922525; background: #ffe5e5; }
 .schedule-event-more { color: #738196; font-size: .6rem; }
 
 .schedule-legend { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 22px 16px; color: #718096; font-size: .67rem; }
@@ -142,7 +142,7 @@
 .schedule-visit > div:last-child { display: grid; gap: 3px; min-width: 0; padding-left: 11px; border-left: 3px solid #d79a15; }
 .schedule-visit--completed > div:last-child { border-left-color: #21834c; }
 .schedule-visit--pending > div:last-child { border-left-color: #d79a15; }
-.schedule-visit--overdue > div:last-child { border-left-color: #d95b27; }
+.schedule-visit--overdue > div:last-child { border-left-color: #c73535; }
 .schedule-visit strong { color: #26384e; font-size: .77rem; line-height: 1.4; }
 .schedule-visit span,
 .schedule-visit small { overflow-wrap: anywhere; color: #718096; font-size: .68rem; line-height: 1.45; }
@@ -152,7 +152,7 @@
 .schedule-visit__time--pending,
 .schedule-visit__status--pending { color: #a87508 !important; }
 .schedule-visit__time--overdue,
-.schedule-visit__status--overdue { color: #c14820 !important; }
+.schedule-visit__status--overdue { color: #b42323 !important; }
 .schedule-visit__time > span { margin-right: 2px; }
 .schedule-visit > div:last-child .schedule-visit__actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 7px; }
 .schedule-visit__actions button { padding: 5px 8px; border: 1px solid #cbd8e8; border-radius: 7px; color: #28558e; background: #f7faff; font-size: .65rem; font-weight: 750; cursor: pointer; }
