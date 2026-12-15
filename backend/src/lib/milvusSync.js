@@ -351,11 +351,16 @@ async function ensureRequestInMilvus(request, company, opts = {}) {
 
   let clienteToken = company.milvus_cliente_token;
   if (!clienteToken) {
-    const cliente = await buscarClientePorDocumento(company.cnpj);
+    let cliente;
+    try {
+      cliente = await buscarClientePorDocumento(company.cnpj);
+    } catch (error) {
+      throw milvusError('Não foi possível consultar a empresa no Milvus. Tente novamente.', 502);
+    }
     if (!cliente) {
       throw milvusError(`A empresa ${company.razao_social} não foi encontrada no Milvus pelo CNPJ. Cadastre o cliente no Milvus e tente novamente.`, 422);
     }
-    clienteToken = cliente.token;
+    clienteToken = cliente.token || cliente.cliente_token;
     await db.updateCompany(company.id, { milvus_cliente_token: clienteToken });
   }
 
@@ -380,15 +385,21 @@ async function ensureRequestInMilvus(request, company, opts = {}) {
     `Endereço: ${request.endereco || 'não informado'}`
   ].join('\n');
 
-  const codigo = await criarChamado({
-    clienteToken,
-    assunto: `VISITA TÉCNICA — Chamado #${request.numero}`,
-    descricao,
-    email,
-    telefone: opts.telefone || company.telefone,
-    contato: opts.contato || company.responsavel,
-    tecnicoEmail: assigneeEmail || null
-  });
+  let codigo;
+  try {
+    codigo = await criarChamado({
+      clienteToken,
+      assunto: `VISITA TÉCNICA — Chamado #${request.numero}`,
+      descricao,
+      email,
+      telefone: opts.telefone || company.telefone,
+      contato: opts.contato || company.responsavel,
+      tecnicoEmail: assigneeEmail || null
+    });
+  } catch (error) {
+    console.error('[milvus] Falha ao criar chamado:', error.message);
+    throw milvusError('Não foi possível criar o ticket no Milvus. Confira a integração e tente novamente.', 502);
+  }
 
   if (!codigo) {
     throw milvusError('O Milvus não retornou o número do chamado. Tente novamente.', 502);

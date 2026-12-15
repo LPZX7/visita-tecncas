@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../lib/db');
 const { verifyToken, requireRole } = require('../lib/auth');
+const { buscarClientePorDocumento } = require('../lib/milvus');
 
 const router = express.Router();
 router.use(verifyToken);
@@ -30,8 +31,22 @@ router.post('/', requireRole('gestor', 'analista'), async (req, res, next) => {
     if (!razao_social || !cnpj) {
       return res.status(400).json({ error: 'Campos obrigatórios faltando' });
     }
-    const company = await db.createCompany({ razao_social, nome_fantasia, cnpj, inscricao_estadual, endereco, telefone, email, responsavel, modelo_cobranca, status });
-    res.status(201).json(company);
+    let company = await db.createCompany({ razao_social, nome_fantasia, cnpj, inscricao_estadual, endereco, telefone, email, responsavel, modelo_cobranca, status });
+    let milvusMessage;
+    try {
+      const client = await buscarClientePorDocumento(cnpj);
+      const token = client?.token || client?.cliente_token;
+      if (token) {
+        company = await db.updateCompany(company.id, { milvus_cliente_token: token });
+        milvusMessage = 'Empresa localizada e vinculada ao Milvus.';
+      } else {
+        milvusMessage = 'Empresa salva. O cadastro correspondente ainda não foi localizado no Milvus.';
+      }
+    } catch (error) {
+      console.error('[milvus] Falha ao localizar empresa:', error.message);
+      milvusMessage = 'Empresa salva. Não foi possível consultar o Milvus agora.';
+    }
+    res.status(201).json({ ...company, milvus_message: milvusMessage });
   } catch (err) {
     next(err);
   }
@@ -47,7 +62,8 @@ router.put('/:id', requireRole('gestor', 'analista'), async (req, res, next) => 
     if (!razao_social || !cnpj) {
       return res.status(400).json({ error: 'Campos obrigatórios faltando' });
     }
-    const updated = await db.updateCompany(req.params.id, { razao_social, nome_fantasia, cnpj, inscricao_estadual, endereco, telefone, email, responsavel, modelo_cobranca, status });
+    const changedDocument = String(existing.cnpj || '').replace(/\D/g, '') !== String(cnpj).replace(/\D/g, '');
+    const updated = await db.updateCompany(req.params.id, { razao_social, nome_fantasia, cnpj, inscricao_estadual, endereco, telefone, email, responsavel, modelo_cobranca, status, ...(changedDocument ? { milvus_cliente_token: null } : {}) });
     res.json(updated);
   } catch (err) {
     next(err);

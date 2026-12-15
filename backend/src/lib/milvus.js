@@ -71,13 +71,17 @@ async function buscarClientePorDocumento(cnpjCpf) {
   if (!token || !cnpjCpf) return null;
 
   const documento = onlyDigits(cnpjCpf);
+  if (!documento) return null;
   const res = await fetch(`${BASE_URL}/cliente/busca?documento=${documento}&status=3`, {
     headers: { Authorization: token }
   });
 
-  if (!res.ok) return null;
+  if (!res.ok) throw new Error(`Milvus buscarClientePorDocumento falhou (${res.status})`);
   const data = await res.json();
-  return (data.lista && data.lista[0]) || null;
+  return (Array.isArray(data.lista) ? data.lista : []).find((client) => (
+    onlyDigits(String(client.cnpj_cpf || client.cliente_documento || client.documento || client.cnpj || '')) === documento
+    && Boolean(client.token || client.cliente_token)
+  )) || null;
 }
 
 async function criarChamado({ clienteToken, assunto, descricao, email, telefone, contato, tecnicoEmail }) {
@@ -105,7 +109,9 @@ async function criarChamado({ clienteToken, assunto, descricao, email, telefone,
   if (!res.ok) {
     throw new Error(`Milvus criarChamado falhou (${res.status}): ${text.slice(0, 200)}`);
   }
-  return text.trim().replace(/^"|"$/g, '');
+  const code = text.trim().replace(/^"|"$/g, '');
+  if (!/^\d+$/.test(code)) throw new Error('Milvus não retornou um número de chamado válido.');
+  return code;
 }
 
 async function buscarChamadoPorCodigo(ticketCodigo) {

@@ -183,7 +183,23 @@ export default function Requests() {
   }, []);
 
   useEffect(() => {
+    const companyId = new URLSearchParams(location.search).get('empresa_id');
+    if (!canManage || !companyId || !companies.some((entry) => entry.id === companyId)) return;
+    const selected = companies.find((entry) => entry.id === companyId);
+    setForm((current) => ({
+      ...current,
+      empresa_id: companyId,
+      unidade_id: '',
+      equipamento_id: '',
+      endereco: selected.endereco || '',
+      solicitante_email: selected.email || '',
+      ...(location.state?.initialVisitDescription ? { descricao: location.state.initialVisitDescription } : {})
+    }));
+  }, [location.search, location.state, companies, canManage]);
+
+  useEffect(() => {
     if (location.state?.milvusImportSuccess) setSuccess(location.state.milvusImportSuccess);
+    if (location.state?.companyVisitError) setError(location.state.companyVisitError);
   }, [location.state]);
 
   useEffect(() => {
@@ -276,6 +292,9 @@ export default function Requests() {
       const resetEndereco = user?.role === 'cliente' ? addressFor(user.empresa_id, user.unidade_id) : '';
       const resetEmail = user?.role === 'cliente' ? contactEmailFor(user.empresa_id, user.unidade_id) || user.email || '' : '';
       setForm({ empresa_id: '', unidade_id: '', equipamento_id: '', descricao: '', endereco: resetEndereco, urgencia: 'Normal', solicitante_email: resetEmail });
+      if (new URLSearchParams(location.search).has('empresa_id')) {
+        navigate('/requests', { replace: true });
+      }
       setSuccess(res.data.email_confirmacao_enviado
         ? `Chamado criado e vinculado ao Milvus #${res.data.milvus_codigo}. A confirmação foi enviada por e-mail.`
         : `Chamado criado e vinculado ao Milvus #${res.data.milvus_codigo}. O e-mail foi registrado no ticket; o envio direto aguarda a configuração do domínio remetente.`);
@@ -655,12 +674,11 @@ export default function Requests() {
             <small className="detail-muted">Obrigatório. Será usado no chamado do Milvus e nas confirmações do atendimento.</small>
           </label>
           <label className="form-field">
-            Equipamento
+            Equipamento (opcional)
             <select
               className="form-select"
               value={form.equipamento_id}
               onChange={(e) => setForm({ ...form, equipamento_id: e.target.value })}
-              required
               disabled={user?.role !== 'cliente' && !form.empresa_id}
             >
               <option value="">{user?.role !== 'cliente' && !form.empresa_id ? 'Selecione uma empresa primeiro' : 'Selecione'}</option>

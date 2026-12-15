@@ -271,27 +271,28 @@ router.post('/', requireRole('cliente', 'analista', 'gestor'), async (req, res, 
       }
     }
 
-    if (!empresa_id || !equipamento_id || !descricao) {
+    if (!empresa_id || !String(descricao || '').trim()) {
       return res.status(400).json({ error: 'Campos obrigatórios faltando' });
     }
 
-    const equipment = await db.getEquipmentById(equipamento_id);
-    if (!equipment || equipment.empresa_id !== empresa_id) {
+    const equipment = equipamento_id ? await db.getEquipmentById(equipamento_id) : null;
+    if (equipamento_id && (!equipment || equipment.empresa_id !== empresa_id)) {
       return res.status(400).json({ error: 'Equipamento inválido para esta empresa' });
     }
-    if (req.user.role === 'cliente' && !isEquipmentAllowedForClient(equipment, req.user)) {
+    if (equipment && req.user.role === 'cliente' && !isEquipmentAllowedForClient(equipment, req.user)) {
       return res.status(400).json({ error: 'Equipamento inválido para sua filial/sede' });
     }
 
     const company = await db.getCompanyById(empresa_id);
+    if (!company) return res.status(400).json({ error: 'Empresa inválida.' });
     const effectiveUnitId = req.user.role === 'cliente'
-      ? (req.user.unidade_id || equipment.unidade_id || null)
-      : (requestedUnitId || equipment.unidade_id || null);
+      ? (req.user.unidade_id || equipment?.unidade_id || null)
+      : (requestedUnitId || equipment?.unidade_id || null);
     const unit = effectiveUnitId ? await db.getUnitById(effectiveUnitId) : null;
     if (effectiveUnitId && (!unit || unit.empresa_id !== empresa_id || String(unit.status || '').toLowerCase() !== 'ativo')) {
       return res.status(400).json({ error: 'Filial inválida para esta empresa.' });
     }
-    if (equipment.unidade_id && unit && equipment.unidade_id !== unit.id) {
+    if (equipment?.unidade_id && unit && equipment.unidade_id !== unit.id) {
       return res.status(400).json({ error: 'O equipamento selecionado pertence a outra filial.' });
     }
     const actorUser = requesterUser || await db.getUserById(req.user.sub);

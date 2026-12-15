@@ -2,9 +2,29 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   atualizarResponsavelChamado,
+  buscarClientePorDocumento,
   criarChamado,
   finalizarChamado
 } = require('../src/lib/milvus');
+
+test('localiza a empresa pelo CNPJ exato e retorna o token do cliente', async (t) => {
+  const previousToken = process.env.MILVUS_API_TOKEN;
+  process.env.MILVUS_API_TOKEN = 'token-de-teste';
+  t.mock.method(global, 'fetch', async (url) => {
+    assert.match(url, /documento=12345678000195/);
+    return Response.json({ lista: [
+      { cnpj_cpf: '99999999000199', token: 'outro' },
+      { cnpj_cpf: '12.345.678/0001-95', token: 'cliente-correto' }
+    ] });
+  });
+  try {
+    const client = await buscarClientePorDocumento('12.345.678/0001-95');
+    assert.equal(client.token, 'cliente-correto');
+  } finally {
+    if (previousToken === undefined) delete process.env.MILVUS_API_TOKEN;
+    else process.env.MILVUS_API_TOKEN = previousToken;
+  }
+});
 
 test('encerra o ticket com os serviços realizados em uma única chamada', async (t) => {
   const previousToken = process.env.MILVUS_API_TOKEN;

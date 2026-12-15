@@ -4,7 +4,7 @@ import api from '../api';
 import ImportPanel from '../components/ImportPanel';
 import Pagination from '../components/Pagination';
 
-const emptyForm = { razao_social: '', nome_fantasia: '', cnpj: '', inscricao_estadual: '', email: '', telefone: '', status: 'ativo' };
+const emptyForm = { razao_social: '', nome_fantasia: '', cnpj: '', inscricao_estadual: '', email: '', telefone: '', endereco: '', status: 'ativo' };
 const PAGE_SIZE = 25;
 
 export default function Companies() {
@@ -16,6 +16,9 @@ export default function Companies() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [openInitialVisit, setOpenInitialVisit] = useState(true);
+  const [visitDescription, setVisitDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
@@ -67,13 +70,32 @@ export default function Companies() {
       setError('Preencha os campos obrigatórios: Razão Social e CNPJ.');
       return;
     }
+    setSubmitting(true);
     try {
       if (editingId) {
         await api.put(`/companies/${editingId}`, form);
         setSuccess('Empresa atualizada com sucesso.');
       } else {
-        await api.post('/companies', form);
-        setSuccess('Empresa cadastrada com sucesso.');
+        const { data } = await api.post('/companies', form);
+        if (openInitialVisit) {
+          try {
+            const ticket = await api.post('/requests', {
+              empresa_id: data.id,
+              descricao: visitDescription.trim(),
+              solicitante_email: form.email,
+              endereco: form.endereco || '',
+              urgencia: 'Normal'
+            });
+            setSuccess(`Empresa cadastrada. Chamado vinculado ao Milvus #${ticket.data.milvus_codigo}.`);
+          } catch (err) {
+            navigate(`/requests?empresa_id=${encodeURIComponent(data.id)}`, {
+              state: { initialVisitDescription: visitDescription, companyVisitError: err.response?.data?.error || 'Não foi possível criar o ticket no Milvus. Tente novamente.' }
+            });
+            return;
+          }
+        } else {
+          setSuccess(data.milvus_message || 'Empresa cadastrada com sucesso.');
+        }
       }
       setForm(emptyForm);
       setEditingId(null);
@@ -81,6 +103,8 @@ export default function Companies() {
     } catch (err) {
       setError(err.response?.data?.error || 'Erro ao salvar empresa');
       return;
+    } finally {
+      setSubmitting(false);
     }
     try {
       await load();
@@ -92,6 +116,8 @@ export default function Companies() {
   const openCreate = () => {
     setEditingId(null);
     setForm(emptyForm);
+    setOpenInitialVisit(true);
+    setVisitDescription('');
     setError('');
     setSuccess('');
     setShowForm(true);
@@ -108,6 +134,7 @@ export default function Companies() {
       inscricao_estadual: company.inscricao_estadual || '',
       email: company.email || '',
       telefone: company.telefone || '',
+      endereco: company.endereco || '',
       status: company.status || 'ativo'
     });
     setShowForm(true);
@@ -182,6 +209,22 @@ export default function Companies() {
           <label className="form-field">Inscrição Estadual<input className="form-input" value={form.inscricao_estadual} onChange={(e) => setForm({ ...form, inscricao_estadual: e.target.value })} /></label>
           <label className="form-field">E-mail<input className="form-input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
           <label className="form-field">Telefone<input className="form-input" value={form.telefone} onChange={(e) => setForm({ ...form, telefone: e.target.value })} /></label>
+          <label className="form-field">Endereço<input className="form-input" value={form.endereco} onChange={(e) => setForm({ ...form, endereco: e.target.value })} /></label>
+          {!editingId && (
+            <>
+              <label className="form-field">
+                <span><input type="checkbox" checked={openInitialVisit} onChange={(e) => setOpenInitialVisit(e.target.checked)} /> Abrir chamado de visita no Milvus após cadastrar</span>
+              </label>
+              {openInitialVisit && (
+                <label className="form-field">
+                  Descrição do chamado
+                  <textarea className="form-textarea" value={visitDescription} onChange={(e) => setVisitDescription(e.target.value)} required
+                    placeholder="Descreva o motivo da visita técnica." />
+                  <small>Informe também o e-mail do cliente para criar o ticket.</small>
+                </label>
+              )}
+            </>
+          )}
           <label className="form-field">Status
             <select className="form-select" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
               <option value="ativo">Ativa</option>
@@ -189,7 +232,7 @@ export default function Companies() {
             </select>
           </label>
           <div className="row-actions">
-            <button type="submit" className="btn btn-primary">{editingId ? 'Salvar alterações' : 'Cadastrar empresa'}</button>
+            <button type="submit" className="btn btn-primary" disabled={submitting || (!editingId && openInitialVisit && (!visitDescription.trim() || !form.email.trim()))}>{submitting ? 'Salvando…' : editingId ? 'Salvar alterações' : 'Cadastrar empresa'}</button>
             <button type="button" className="btn btn-outline" onClick={handleCancelEdit}>Cancelar</button>
           </div>
         </form>
@@ -236,6 +279,7 @@ export default function Companies() {
                 <td><span className={`badge badge-${company.status}`}>{company.status === 'ativo' ? 'Ativa' : 'Inativa'}</span></td>
                 <td>
                   <div className="row-actions">
+                    <button className="btn btn-primary btn-sm" onClick={() => navigate(`/requests?empresa_id=${encodeURIComponent(company.id)}`)}>Abrir chamado</button>
                     <button className="btn btn-outline btn-sm" onClick={() => navigate(`/companies/sede?empresa_id=${company.id}&criar=1`)}>Cadastrar Sede</button>
                     <button className="btn btn-outline btn-sm" onClick={() => navigate(`/companies/filial?empresa_id=${company.id}&criar=1`)}>Cadastrar Filial</button>
                     <button className="btn btn-outline btn-sm" onClick={() => handleEdit(company)}>Editar</button>
