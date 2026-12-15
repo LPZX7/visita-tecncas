@@ -3,9 +3,29 @@ const assert = require('node:assert/strict');
 const {
   atualizarResponsavelChamado,
   buscarClientePorDocumento,
+  listarChamadosVisitaTecnica,
   criarChamado,
   finalizarChamado
 } = require('../src/lib/milvus');
+
+test('busca a categoria Catraca e mantém a busca de Visita Técnica', async (t) => {
+  const previousToken = process.env.MILVUS_API_TOKEN;
+  process.env.MILVUS_API_TOKEN = 'token-de-teste';
+  const filters = [];
+  t.mock.method(global, 'fetch', async (_url, options) => {
+    filters.push(JSON.parse(options.body).filtro_body);
+    return Response.json({ meta: { paginate: { last_page: 2 } }, lista: [] });
+  });
+  try {
+    await listarChamadosVisitaTecnica();
+    await listarChamadosVisitaTecnica();
+    assert.equal(filters[0].categoria_primaria, 'Catraca');
+    assert.equal(filters[1].categoria_secundaria, 'Visita Tecnica Mirontec');
+  } finally {
+    if (previousToken === undefined) delete process.env.MILVUS_API_TOKEN;
+    else process.env.MILVUS_API_TOKEN = previousToken;
+  }
+});
 
 test('localiza a empresa pelo CNPJ exato e retorna o token do cliente', async (t) => {
   const previousToken = process.env.MILVUS_API_TOKEN;

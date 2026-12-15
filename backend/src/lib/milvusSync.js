@@ -32,7 +32,11 @@ async function syncMilvusChamados() {
   await db.updateMilvusCompletionFlags(completionFlags);
   const completed = new Set(completionFlags.filter((item) => item.finalizado).map((item) => item.codigo));
   const codigos = validTickets.map((t) => String(t.codigo));
-  const existentes = new Set(await db.getMilvusPendentesByCodigos(codigos));
+  const [pendingCodes, requests] = codigos.length ? await Promise.all([
+    db.getMilvusPendentesByCodigos(codigos),
+    db.getRequests()
+  ]) : [[], []];
+  const existentes = new Set([...pendingCodes, ...requests.map((request) => request.milvus_codigo).filter(Boolean)]);
 
   let novos = 0;
   for (const ticket of validTickets) {
@@ -50,6 +54,7 @@ async function syncMilvusChamados() {
       cliente_contato: ticket.contato || null,
       raw_json: JSON.stringify(ticket)
     });
+    existentes.add(codigo);
     novos++;
   }
 
