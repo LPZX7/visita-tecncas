@@ -334,6 +334,48 @@
   .tv-visit-board__empty > small { max-width: 260px; color: #95aac2; font-size: .72rem; }
 }
 
+/* Status colors are shared by the calendar, visit list and details. */
+.tv-agenda__legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.tv-agenda__legend .tv-agenda__legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 750; letter-spacing: 0; }
+.tv-agenda__legend-item::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: currentColor; }
+.tv-agenda__legend-item.is-scheduled, .tv-visit-modal__details strong.is-scheduled { color: #facc54; }
+.tv-agenda__legend-item.is-completed, .tv-visit-modal__details strong.is-confirmed { color: #64e6a0; }
+.tv-calendar__event, .tv-calendar__event:hover {
+  border-color: #b78a24;
+  color: #fff4c2;
+  background: linear-gradient(110deg, #705215, #49370f);
+}
+.tv-calendar__event .tv-calendar__event-time { color: #ffe08a; }
+.tv-calendar__event.is-completed, .tv-calendar__event.is-completed:hover {
+  border-color: #38aa70;
+  color: #dcffe9;
+  background: linear-gradient(110deg, #176342, #103e2c);
+}
+.tv-calendar__event.is-completed .tv-calendar__event-time { color: #94f3ba; }
+.tv-visit-card, .tv-visit-card:hover {
+  border-color: #8c702c;
+  border-left-color: #facc54;
+  background: linear-gradient(120deg, #514015, #30260f);
+}
+.tv-visit-card .tv-visit-card__time { color: #ffe08a; }
+.tv-visit-card .tv-visit-card__status {
+  border-color: #a5802e;
+  color: #ffe08a;
+  background: #49370f;
+}
+.tv-visit-card.is-completed, .tv-visit-card.is-completed:hover {
+  border-color: #318558;
+  border-left-color: #64e6a0;
+  background: linear-gradient(120deg, #195638, #103326);
+}
+.tv-visit-card.is-completed .tv-visit-card__time,
+.tv-visit-card.is-completed .tv-visit-card__status { color: #94f3ba; }
+.tv-visit-card.is-completed .tv-visit-card__status { border-color: #318558; background: #103e2c; }
+.tv-day-visits__item { border-color: #b78a24; background: #49370f; }
+.tv-day-visits__item.is-completed { border-color: #38aa70; background: #103e2c; }
+.tv-day-visits__item .tv-day-visits__status { color: #ffe08a; font-weight: 750; }
+.tv-day-visits__item.is-completed .tv-day-visits__status { color: #94f3ba; }
+
 @media (prefers-reduced-motion: reduce) {
   .tv-agenda__spinner { animation: none; }
 }

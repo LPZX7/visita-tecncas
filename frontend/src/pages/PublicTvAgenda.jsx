@@ -233,6 +233,10 @@ export default function PublicTvAgenda() {
             <span>VISITAS DO MÊS</span>
           </div>
           <strong>{visits.length === 0 ? 'Nenhuma visita neste mês' : `${visits.length} visita${visits.length === 1 ? '' : 's'} neste mês`}</strong>
+          <div className="tv-agenda__legend" aria-label="Legenda de status">
+            <span className="tv-agenda__legend-item is-scheduled">Programada</span>
+            <span className="tv-agenda__legend-item is-completed">Realizada</span>
+          </div>
           <small>{refreshing ? 'Atualizando…' : `Atualizado às ${updatedAtLabel(updatedAt)}`}</small>
         </section>
 
@@ -275,7 +279,7 @@ export default function PublicTvAgenda() {
                           type="button"
                           key={`${visit.manual_id || visit.milvus_codigo}-${visit.agendado_para}`}
                           onClick={() => setSelectedVisit(visit)}
-                          aria-label={`${visitTimeRange(visit)}, ${visit.technician_name}, ${visit.company_name}, ${visit.local}${visit.status === 'Concluída' ? ', visita concluída' : ''}. Ver detalhes`}
+                          aria-label={`${visitTimeRange(visit)}, ${visit.technician_name}, ${visit.company_name}, ${visit.local}, ${visit.status === 'Concluída' ? 'visita realizada' : 'visita programada'}. Ver detalhes`}
                         >
                           <span className="tv-calendar__event-avatar">
                             {visit.technician_avatar ? <img src={visit.technician_avatar} alt="" /> : initialsFor(visit.technician_name)}
@@ -321,7 +325,7 @@ export default function PublicTvAgenda() {
                       <span className="tv-visit-card__company">{visit.company_name}</span>
                       <span className="tv-visit-card__local">{visit.local}</span>
                     </span>
-                    <span className="tv-visit-card__status">{visit.status === 'Concluída' ? 'CONCLUÍDA' : 'AGENDADA'}</span>
+                    <span className="tv-visit-card__status">{visit.status === 'Concluída' ? 'REALIZADA' : 'PROGRAMADA'}</span>
                   </button>
                 ))}
                 {sortedVisits.length > 5 && <div className="tv-visit-board__more">+ {sortedVisits.length - 5} outras visitas no calendário</div>}
@@ -346,9 +350,10 @@ export default function PublicTvAgenda() {
             <p>{longDateLabel(selectedDay)}</p>
             <div className="tv-day-visits">
               {(visitsByDay[selectedDay] || []).map((visit) => (
-                <button type="button" className="tv-day-visits__item" key={`${visit.manual_id || visit.milvus_codigo}-${visit.agendado_para}`} onClick={() => { setSelectedDay(''); setSelectedVisit(visit); }}>
+                <button type="button" className={`tv-day-visits__item ${visit.status === 'Concluída' ? 'is-completed' : ''}`} key={`${visit.manual_id || visit.milvus_codigo}-${visit.agendado_para}`} onClick={() => { setSelectedDay(''); setSelectedVisit(visit); }}>
                   <strong>{visitTimeRange(visit)} · {visit.technician_name}</strong>
                   <span>{visit.company_name} · {visit.local}</span>
+                  <span className="tv-day-visits__status">{visit.status === 'Concluída' ? 'Realizada' : 'Programada'}</span>
                 </button>
               ))}
             </div>
@@ -373,7 +378,7 @@ export default function PublicTvAgenda() {
               <span>{longDateLabel(selectedVisit.agendado_para)}</span>
             </div>
             <div className="tv-visit-modal__details">
-              <div><span>STATUS DA VISITA</span><strong>{selectedVisit.status === 'Concluída' ? '✓ Concluída' : 'Agendada'}</strong></div>
+              <div><span>STATUS DA VISITA</span><strong className={selectedVisit.status === 'Concluída' ? 'is-confirmed' : 'is-scheduled'}>{selectedVisit.status === 'Concluída' ? '✓ Realizada' : 'Programada'}</strong></div>
               <div><span>EMPRESA ATENDIDA</span><strong>{selectedVisit.company_name}</strong></div>
               <div><span>LOCAL DA VISITA</span><strong>{selectedVisit.local}</strong></div>
               <div>
