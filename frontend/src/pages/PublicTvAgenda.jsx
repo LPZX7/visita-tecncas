@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import './PublicTvAgenda.css';
 
@@ -78,6 +78,9 @@ export default function PublicTvAgenda() {
   });
   const [visits, setVisits] = useState([]);
   const [selectedVisit, setSelectedVisit] = useState(null);
+  const [selectedDay, setSelectedDay] = useState('');
+  const [previewCount, setPreviewCount] = useState(1);
+  const calendarGrid = useRef(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -98,6 +101,22 @@ export default function PublicTvAgenda() {
     () => [...visits].sort((a, b) => String(a.agendado_para || '').localeCompare(String(b.agendado_para || ''))),
     [visits]
   );
+
+  useEffect(() => {
+    const grid = calendarGrid.current;
+    if (!grid) return undefined;
+    const measure = () => {
+      const cell = grid.querySelector('.tv-calendar__day');
+      if (!cell) return;
+      const height = cell.getBoundingClientRect().height;
+      // Reserve room for the date and the button that opens the full day.
+      setPreviewCount(Math.max(1, Math.min(3, Math.floor((height - 64) / 28))));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [loading, error, days]);
 
   useEffect(() => {
     const originalTitle = document.title;
@@ -175,12 +194,14 @@ export default function PublicTvAgenda() {
       return { year: next.getUTCFullYear(), month: next.getUTCMonth() };
     });
     setSelectedVisit(null);
+    setSelectedDay('');
   }
 
   function goToCurrentMonth() {
     const [year, month] = today.split('-').map(Number);
     setCursor({ year, month: month - 1 });
     setSelectedVisit(null);
+    setSelectedDay('');
   }
 
   return (
@@ -238,7 +259,7 @@ export default function PublicTvAgenda() {
             <div className="tv-calendar__weekdays" aria-hidden="true">
               {WEEKDAYS.map((weekday) => <span key={weekday}>{weekday}</span>)}
             </div>
-            <div className={`tv-calendar__grid ${days.length === 42 ? 'has-six-weeks' : ''}`}>
+            <div ref={calendarGrid} className={`tv-calendar__grid ${days.length === 42 ? 'has-six-weeks' : ''}`}>
               {days.map((day) => {
                 const dayVisits = visitsByDay[day.key] || [];
                 return (
@@ -248,7 +269,7 @@ export default function PublicTvAgenda() {
                       {day.isToday && <small>HOJE</small>}
                     </header>
                     <div className="tv-calendar__events">
-                      {dayVisits.slice(0, 3).map((visit) => (
+                      {dayVisits.slice(0, previewCount).map((visit) => (
                         <button
                           className={`tv-calendar__event ${visit.status === 'Concluída' ? 'is-completed' : ''}`}
                           type="button"
@@ -262,12 +283,13 @@ export default function PublicTvAgenda() {
                           <span className="tv-calendar__event-copy">
                             <span className="tv-calendar__event-time">{visitTimeRange(visit)}</span>
                             <strong>{visit.technician_name}</strong>
-                            <small>{visit.company_name} · {visit.local}</small>
                           </span>
                         </button>
                       ))}
-                      {dayVisits.length > 3 && (
-                        <span className="tv-calendar__more">+ {dayVisits.length - 3} visita{dayVisits.length - 3 === 1 ? '' : 's'}</span>
+                      {dayVisits.length > previewCount && (
+                        <button className="tv-calendar__more" type="button" onClick={() => setSelectedDay(day.key)}>
+                          + {dayVisits.length - previewCount} visita{dayVisits.length - previewCount === 1 ? '' : 's'} · Ver dia
+                        </button>
                       )}
                     </div>
                   </section>
@@ -316,6 +338,23 @@ export default function PublicTvAgenda() {
           <span>Atualização automática a cada minuto</span>
         </footer>
       </div>
+      {selectedDay && !selectedVisit && (
+        <div className="tv-visit-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelectedDay('')}>
+          <section className="tv-visit-modal__card" role="dialog" aria-modal="true" aria-labelledby="tv-day-title">
+            <button className="tv-visit-modal__close" type="button" onClick={() => setSelectedDay('')} aria-label="Fechar dia">×</button>
+            <h2 id="tv-day-title">Visitas do dia</h2>
+            <p>{longDateLabel(selectedDay)}</p>
+            <div className="tv-day-visits">
+              {(visitsByDay[selectedDay] || []).map((visit) => (
+                <button type="button" className="tv-day-visits__item" key={`${visit.manual_id || visit.milvus_codigo}-${visit.agendado_para}`} onClick={() => { setSelectedDay(''); setSelectedVisit(visit); }}>
+                  <strong>{visitTimeRange(visit)} · {visit.technician_name}</strong>
+                  <span>{visit.company_name} · {visit.local}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
       {selectedVisit && (
         <div className="tv-visit-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelectedVisit(null)}>
           <section className="tv-visit-modal__card" role="dialog" aria-modal="true" aria-labelledby="tv-visit-modal-title">

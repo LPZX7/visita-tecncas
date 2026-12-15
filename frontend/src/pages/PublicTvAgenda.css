@@ -107,6 +107,20 @@
 .tv-visit-modal__details > div > strong { color: #e3edf9; font-size: .82rem; line-height: 1.4; overflow-wrap: anywhere; }
 .tv-visit-modal__details > div > strong.is-confirmed { color: #72d5a8; }
 
+.tv-calendar__day { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
+.tv-calendar__date { flex: 0 0 auto; }
+.tv-calendar__events { min-width: 0; min-height: 0; overflow: hidden; }
+.tv-calendar__event { min-height: 22px; height: 22px; padding: 2px 4px; gap: 5px; }
+.tv-calendar__event-avatar { width: 17px; height: 17px; border: 0; }
+.tv-calendar__event-copy { display: flex; min-width: 0; align-items: center; gap: 5px; }
+.tv-calendar__event-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-calendar__event-time { flex: 0 0 auto; }
+.tv-calendar__more { min-width: 0; padding: 2px 4px; border: 0; color: #bdd7f4; background: transparent; text-align: left; cursor: pointer; font: inherit; font-size: .65rem; line-height: 1.2; }
+.tv-calendar__more:hover, .tv-calendar__more:focus-visible { color: #fff; text-decoration: underline; }
+.tv-day-visits { display: grid; gap: 8px; max-height: min(55vh, 480px); overflow-y: auto; margin-top: 14px; }
+.tv-day-visits__item { display: grid; gap: 4px; min-width: 0; padding: 10px; border: 1px solid rgba(151, 177, 208, .24); border-radius: 9px; color: #e4edf8; background: rgba(255, 255, 255, .04); text-align: left; cursor: pointer; }
+.tv-day-visits__item span { color: #b1c0d1; font-size: .8rem; overflow-wrap: anywhere; }
+
 @media (max-width: 1050px) {
   .tv-agenda__header { grid-template-columns: 1fr auto; }
   .tv-agenda__heading { grid-column: 1; grid-row: 2; text-align: left; }
@@ -252,6 +266,8 @@
   .tv-calendar__event-time { color: #c6e4ff; font-size: clamp(.62rem, .72vw, .78rem); line-height: 1.1; }
   .tv-calendar__event-copy small { color: #d0e0f1; font-size: clamp(.57rem, .66vw, .72rem); line-height: 1.18; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .tv-calendar__more { color: #bdd7f4; font-size: clamp(.62rem, .7vw, .76rem); }
+  .tv-calendar__event { height: 22px; min-height: 22px; padding: 2px 4px; gap: 5px; }
+  .tv-calendar__event-avatar { width: 17px; height: 17px; border: 0; }
 
   .tv-visit-board {
     display: grid;
