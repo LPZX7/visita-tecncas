@@ -229,6 +229,29 @@ router.get('/', async (req, res, next) => {
   }
 });
 
+router.get('/available-for-scheduling', requireRole('tecnico', 'analista', 'gestor'), async (req, res, next) => {
+  try {
+    const [requests, companies] = await Promise.all([db.getRequests(), db.getCompanies()]);
+    const companyById = new Map(companies.map((company) => [company.id, company]));
+    const available = requests.filter((request) => request.milvus_codigo && !request.milvus_finalizado
+      && !request.hora_checkin && !request.hora_checkout && !request.concluded_at
+      && ['Aberta', 'Agendada'].includes(request.status)
+      && (req.user.role !== 'tecnico'
+        || request.assigned_technician === req.user.sub
+        || (request.status === 'Aberta' && !request.assigned_technician)));
+    // A seleção precisa somente dos dados da visita e da empresa.
+    res.json(available.map(({ id, numero, empresa_id, unidade_id, descricao, endereco, status,
+      milvus_codigo, agendado_para, agendado_ate, dias_visita }) => ({
+      id, numero, empresa_id, unidade_id, descricao, endereco, status,
+      milvus_codigo, agendado_para, agendado_ate, dias_visita,
+      empresa_nome: companyById.get(empresa_id)?.nome_fantasia || companyById.get(empresa_id)?.razao_social || '',
+      empresa_endereco: companyById.get(empresa_id)?.endereco || ''
+    })));
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/', requireRole('cliente', 'analista', 'gestor'), async (req, res, next) => {
   try {
     const { equipamento_id, descricao, urgencia, endereco, solicitante_email } = req.body;
@@ -388,6 +411,19 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       return res.status(404).json({ error: 'Solicitação não encontrada' });
     }
 
+    const technicianBooking = req.user.role === 'tecnico' && req.body.agendar_chamado === true;
+    if (technicianBooking) {
+      if (request.milvus_finalizado || request.hora_checkin || request.hora_checkout || request.concluded_at
+        || !['Aberta', 'Agendada'].includes(request.status)
+        || (request.assigned_technician && request.assigned_technician !== req.user.sub)
+        || (request.status === 'Agendada' && request.assigned_technician !== req.user.sub)) {
+        return res.status(409).json({ error: 'Este chamado não está disponível para agendamento.' });
+      }
+      const { unidade_id, agendado_para, agendado_ate, dias_visita, endereco } = req.body;
+      req.body = { unidade_id, agendado_para, agendado_ate, dias_visita, endereco,
+        assigned_technician: req.user.sub, status: 'Agendada', sincronizar_agenda_milvus: true };
+    }
+
     const {
       status,
       assigned_analyst,
@@ -415,6 +451,9 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       || (dias_visita !== undefined && !scheduleDaysEqual(dias_visita, request.dias_visita))
     );
     const managerEditingCompletedVisit = request.status === 'Concluída' && req.user.role === 'gestor';
+    if (request.milvus_finalizado && (requestedScheduleChanged || status === 'Agendada') && !managerEditingCompletedVisit) {
+      return res.status(409).json({ error: 'Este chamado já foi finalizado no Milvus.' });
+    }
     if (requestedScheduleChanged
       && (request.hora_checkin || request.hora_checkout || ['Em Atendimento', 'Concluída'].includes(request.status))
       && !managerEditingCompletedVisit) {
@@ -454,7 +493,7 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       return res.status(409).json({ error: 'Esta visita já tem um termo de conclusão assinado pelo cliente — os dados do atendimento não podem ser alterados diretamente. Fale com o desenvolvedor do sistema se precisar corrigir algo.' });
     }
 
-    if (req.user.role === 'tecnico') {
+    if (req.user.role === 'tecnico' && !technicianBooking) {
       if (visita_realizada !== undefined) {
         return res.status(403).json({ error: 'Somente gestor ou analista pode registrar uma visita passada como realizada.' });
       }
@@ -816,7 +855,12 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       });
     }
 
-    const updated = await db.updateRequest(request.id, patch);
+    const updated = technicianBooking
+      ? await db.updateRequestForTechnicianBooking(request.id, patch, req.user.sub)
+      : await db.updateRequest(request.id, patch);
+    if (!updated) {
+      return res.status(409).json({ error: 'Este chamado deixou de estar disponível. Atualize a agenda e tente novamente.' });
+    }
     let agendaMilvusSync = null;
     let visitaMilvusSync = null;
     const scheduleWasRemoved = Boolean(request.agendado_para) && !updated.agendado_para;

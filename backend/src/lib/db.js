@@ -173,6 +173,7 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS unidade_id TEXT REFERENCES unidades(id);
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_codigo TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_id TEXT;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_finalizado BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS data_aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS solicitante_email TEXT;
@@ -511,7 +512,7 @@ async function initDb() {
 
 // ---------- generic partial-update helper ----------
 
-async function updateRow(table, id, patch, { touchUpdatedAt = true, executor = pool } = {}) {
+async function updateRow(table, id, patch, { touchUpdatedAt = true, executor = pool, bookingTechnicianId = null } = {}) {
   const fields = { ...patch };
   if (touchUpdatedAt) fields.atualizado_em = now();
 
@@ -525,7 +526,15 @@ async function updateRow(table, id, patch, { touchUpdatedAt = true, executor = p
     return jsonbFields.has(key) ? JSON.stringify(fields[key]) : fields[key];
   });
   values.push(id);
-  await executor.query(`UPDATE ${table} SET ${setClause} WHERE id = $${keys.length + 1}`, values);
+  let guard = '';
+  if (bookingTechnicianId) {
+    values.push(bookingTechnicianId);
+    guard = ` AND NOT milvus_finalizado AND hora_checkin IS NULL AND hora_checkout IS NULL
+      AND concluded_at IS NULL AND ((status = 'Aberta' AND (assigned_technician IS NULL OR assigned_technician = $${values.length}))
+      OR (status = 'Agendada' AND assigned_technician = $${values.length}))`;
+  }
+  const result = await executor.query(`UPDATE ${table} SET ${setClause} WHERE id = $${keys.length + 1}${guard}`, values);
+  return result.rowCount;
 }
 
 async function safeDelete(table, id) {
@@ -1206,6 +1215,28 @@ async function updateRequest(id, patch) {
   return getRequestById(id);
 }
 
+async function updateRequestForTechnicianBooking(id, patch, technicianId) {
+  const changed = await updateRow('requests', id, patch, { bookingTechnicianId: technicianId });
+  return changed ? getRequestById(id) : null;
+}
+
+async function updateMilvusCompletionFlags(tickets) {
+  if (!tickets.length) return;
+  await pool.query(
+    `UPDATE requests r SET milvus_finalizado = t.finalizado
+     FROM jsonb_to_recordset($1::jsonb) AS t(codigo text, finalizado boolean)
+     WHERE r.milvus_codigo = t.codigo AND r.milvus_finalizado IS DISTINCT FROM t.finalizado`,
+    [JSON.stringify(tickets)]
+  );
+  await pool.query(
+    `UPDATE milvus_chamados_pendentes SET status = 'ignorado'
+     WHERE status = 'pendente' AND milvus_codigo IN (
+       SELECT codigo FROM jsonb_to_recordset($1::jsonb) AS t(codigo text, finalizado boolean) WHERE finalizado
+     )`,
+    [JSON.stringify(tickets)]
+  );
+}
+
 async function deleteRequest(id) {
   await pool.query('UPDATE milvus_chamados_pendentes SET request_id = NULL WHERE request_id = $1', [id]);
   return safeDelete('requests', id);
@@ -1587,6 +1618,8 @@ module.exports = {
   updateManualVisit,
   createRequest,
   updateRequest,
+  updateRequestForTechnicianBooking,
+  updateMilvusCompletionFlags,
   deleteRequest,
   getBudgets,
   getBudgetById,

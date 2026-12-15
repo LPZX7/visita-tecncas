@@ -158,6 +158,7 @@ export default function ScheduleCalendar() {
   const canManage = ['gestor', 'analista'].includes(user?.role);
   const technicianMode = user?.role === 'tecnico';
   const [requests, setRequests] = useState([]);
+  const [availableRequests, setAvailableRequests] = useState([]);
   const [manualVisits, setManualVisits] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [units, setUnits] = useState([]);
@@ -198,10 +199,12 @@ export default function ScheduleCalendar() {
     setLoading(true);
     setError('');
     try {
-      const [requestResponse, companyResponse, manualVisitResponse, unitsResponse] = await Promise.all([
-        api.get('/requests'), api.get('/companies'), api.get('/manual-visits'), api.get('/units')
+      const [requestResponse, companyResponse, manualVisitResponse, unitsResponse, availableResponse] = await Promise.all([
+        api.get('/requests'), api.get('/companies'), api.get('/manual-visits'), api.get('/units'),
+        api.get('/requests/available-for-scheduling')
       ]);
       setRequests(requestResponse.data);
+      setAvailableRequests(availableResponse.data);
       setCompanies(companyResponse.data);
       setUnits(unitsResponse.data);
       setManualCompanyOptions(companyResponse.data
@@ -289,8 +292,11 @@ export default function ScheduleCalendar() {
   }, {}), [technicianVisits]);
   const dayVisits = visitsByDate[selectedDate] || [];
   const selectedDateUnavailable = blockedDateSet.has(selectedDate);
-  const bookableRequests = requests.filter((request) => {
+  const bookableRequests = [...availableRequests, ...requests.filter((request) => (
+    request.status === 'Concluída' && editingVisit?.id === request.id
+  ))].filter((request) => {
     if (!request.milvus_codigo) return false;
+    if (request.milvus_finalizado && request.status !== 'Concluída') return false;
     if (request.status === 'Concluída') {
       return user?.role === 'gestor'
         && !editingVisit?.manual_visit
@@ -386,6 +392,7 @@ export default function ScheduleCalendar() {
     setBookingUnitId(unitId);
     setBookingAddress(unitAddress(units.find((unit) => unit.id === unitId))
       || request?.endereco
+      || request?.empresa_endereco
       || companies.find((company) => company.id === request?.empresa_id)?.endereco || '');
     const days = workDaysOf(request);
     if (days.length) setSelectedDate(days[0].date);
@@ -508,7 +515,9 @@ export default function ScheduleCalendar() {
         endereco: bookingAddress.trim(),
         sincronizar_agenda_milvus: !editingCompletedVisit && !confirmVisit
       };
-      if (!editingCompletedVisit) {
+      if (technicianMode) {
+        requestPayload.agendar_chamado = true;
+      } else if (!editingCompletedVisit) {
         requestPayload.status = confirmVisit ? 'Concluída' : 'Agendada';
         requestPayload.visita_realizada = confirmVisit;
         if (confirmVisit) requestPayload.dias_atendimento_realizados = bookingCompletedDates;
@@ -862,9 +871,14 @@ export default function ScheduleCalendar() {
                   </button>
                 )}
                 {technicianMode && !selectedDateUnavailable && (
-                  <button type="button" className="schedule-add-button schedule-add-button--manual" onClick={() => openBooking('manual')}>
-                    <span>＋</span> Agendar visita para uma empresa
-                  </button>
+                  <>
+                    <button type="button" className="schedule-add-button" onClick={() => openBooking('request')}>
+                      <span>＋</span> Agendar chamado do Milvus
+                    </button>
+                    <button type="button" className="schedule-add-button schedule-add-button--manual" onClick={() => openBooking('manual')}>
+                      <span>＋</span> Agendar visita para uma empresa
+                    </button>
+                  </>
                 )}
               </>
             ) : (
@@ -937,7 +951,7 @@ export default function ScheduleCalendar() {
                     <option value="">Selecione um chamado em aberto</option>
                     {bookableRequests.map((request) => (
                       <option key={request.id} value={request.id}>
-                        #{request.numero} · {companyDisplayName(companies.find((company) => company.id === request.empresa_id))} · {request.descricao} {request.status === 'Agendada' ? '(reagendar)' : ''}
+                        #{request.milvus_codigo || request.numero} · {request.empresa_nome || companyDisplayName(companies.find((company) => company.id === request.empresa_id))} · {request.descricao} {request.status === 'Agendada' ? '(reagendar)' : ''}
                       </option>
                     ))}
                   </select>
@@ -948,7 +962,7 @@ export default function ScheduleCalendar() {
                 <>
                   <label className="form-field">
                     Empresa
-                    <input className="form-input" value={companyDisplayName(companies.find((company) => company.id === selectedBookingRequest.empresa_id))} readOnly />
+                    <input className="form-input" value={selectedBookingRequest.empresa_nome || companyDisplayName(companies.find((company) => company.id === selectedBookingRequest.empresa_id))} readOnly />
                   </label>
                   <label className="form-field">
                     Filial / sede
@@ -959,6 +973,7 @@ export default function ScheduleCalendar() {
                         const id = event.target.value;
                         setBookingUnitId(id);
                         setBookingAddress(unitAddress(units.find((unit) => unit.id === id))
+                          || selectedBookingRequest.empresa_endereco
                           || companies.find((company) => company.id === selectedBookingRequest.empresa_id)?.endereco || '');
                       }}
                       disabled={unitsForCompany(selectedBookingRequest.empresa_id).length === 0}

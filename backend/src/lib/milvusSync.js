@@ -13,6 +13,7 @@ const { buildMilvusPayload } = require('./visitaTecnicaFormat');
 const { isValidEmail, normalizeEmail } = require('./contact');
 const { normalizeText } = require('./milvusDraft');
 const { autoImportMilvusPendentes } = require('./milvusImportService');
+const { getMilvusCompletion } = require('./milvusTicketStatus');
 
 function milvusError(message, statusCode = 502) {
   const error = new Error(message);
@@ -23,13 +24,20 @@ function milvusError(message, statusCode = 502) {
 
 async function syncMilvusChamados() {
   const lista = await listarChamadosVisitaTecnica();
-  const codigos = lista.map((t) => String(t.codigo));
+  const validTickets = lista.filter((ticket) => ticket.codigo !== undefined && ticket.codigo !== null);
+  const completionFlags = validTickets.flatMap((ticket) => {
+    const finalizado = getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao);
+    return finalizado === null ? [] : [{ codigo: String(ticket.codigo), finalizado }];
+  });
+  await db.updateMilvusCompletionFlags(completionFlags);
+  const completed = new Set(completionFlags.filter((item) => item.finalizado).map((item) => item.codigo));
+  const codigos = validTickets.map((t) => String(t.codigo));
   const existentes = new Set(await db.getMilvusPendentesByCodigos(codigos));
 
   let novos = 0;
-  for (const ticket of lista) {
+  for (const ticket of validTickets) {
     const codigo = String(ticket.codigo);
-    if (existentes.has(codigo)) continue;
+    if (existentes.has(codigo) || completed.has(codigo)) continue;
 
     await db.createMilvusPendente({
       milvus_codigo: codigo,

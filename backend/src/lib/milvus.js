@@ -6,6 +6,7 @@ function getToken() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let nextTicketPage = 1;
 
 async function listarChamadosVisitaTecnica() {
   const token = getToken();
@@ -17,12 +18,11 @@ async function listarChamadosVisitaTecnica() {
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const res = await fetch(`${BASE_URL}/chamado/listagem`, {
+      const res = await fetch(`${BASE_URL}/chamado/listagem?total_registros=200&pagina=${nextTicketPage}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: token },
         body: JSON.stringify({
-          filtro_body: { categoria_secundaria: CATEGORIA_VISITA_TECNICA, status: 'Todos' },
-          total_registros: 200
+          filtro_body: { categoria_secundaria: CATEGORIA_VISITA_TECNICA, status: 'Todos' }
         })
       });
 
@@ -32,6 +32,8 @@ async function listarChamadosVisitaTecnica() {
       }
 
       const data = await res.json();
+      const lastPage = Number(data.meta?.paginate?.last_page || 1);
+      nextTicketPage = nextTicketPage < lastPage ? nextTicketPage + 1 : 1;
       return data.lista || [];
     } catch (err) {
       lastErr = err;
