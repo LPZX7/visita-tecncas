@@ -33,4 +33,24 @@ function preferOriginalRequests(requests) {
   });
 }
 
-module.exports = { isRequestAvailableForScheduling, preferOriginalRequests };
+function verifiedDuplicatePairs(requests) {
+  const candidates = requests.filter((r) => r.milvus_codigo && !r.milvus_finalizado
+    && r.status === 'Aberta' && !r.hora_checkin && !r.hora_checkout && !r.concluded_at);
+  const pairs = [];
+  for (const child of candidates) {
+    if (!child.empresa_id) continue;
+    const explicit = child.milvus_ticket_pai && /^\d+$/.test(child.milvus_ticket_pai);
+    const info = subjectInfo(child);
+    // Assunto semelhante ajuda na seleção, mas não comprova exclusão.
+    if (!explicit) continue;
+    const parents = candidates.filter((parent) => parent.id !== child.id && parent.milvus_status_confirmado
+      && parent.empresa_id === child.empresa_id && !parent.milvus_ticket_pai
+      && (explicit ? String(parent.milvus_codigo) === child.milvus_ticket_pai
+        && info.reply && info.subject.length >= 12 && subjectInfo(parent).subject === info.subject
+        : !subjectInfo(parent).reply && subjectInfo(parent).subject === info.subject));
+    if (parents.length === 1) pairs.push({ child, parent: parents[0], reason: explicit ? 'vínculo Milvus' : 'resposta com assunto idêntico' });
+  }
+  return pairs;
+}
+
+module.exports = { isRequestAvailableForScheduling, preferOriginalRequests, verifiedDuplicatePairs };

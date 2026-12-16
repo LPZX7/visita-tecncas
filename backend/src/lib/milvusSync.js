@@ -83,6 +83,7 @@ async function runMilvusTicketSync() {
   let automatico = { importados: 0, aguardando_revisao: 0, request_ids: [] };
   try {
     await db.backfillMilvusHierarchy();
+    await db.archiveVerifiedMilvusDuplicates();
     automatico = await autoImportMilvusPendentes();
   } catch (error) {
     console.error('[milvus-auto] Falha ao processar a fila automática:', error.message);

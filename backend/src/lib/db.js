@@ -370,6 +370,14 @@ const SCHEMA_SQL = `
   );
   ALTER TABLE milvus_pais_pendentes ENABLE ROW LEVEL SECURITY;
   REVOKE ALL ON milvus_pais_pendentes FROM PUBLIC, anon, authenticated, service_role;
+  CREATE TABLE IF NOT EXISTS milvus_duplicados_arquivados (
+    codigo TEXT PRIMARY KEY,
+    principal_codigo TEXT NOT NULL,
+    arquivado_em TEXT NOT NULL,
+    dados JSONB NOT NULL
+  );
+  ALTER TABLE milvus_duplicados_arquivados ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON milvus_duplicados_arquivados FROM PUBLIC, anon, authenticated, service_role;
   DO $$
   BEGIN
     IF NOT EXISTS (
@@ -1356,6 +1364,56 @@ async function backfillMilvusHierarchy() {
   await updateMilvusHierarchy(tickets);
 }
 
+async function archiveVerifiedMilvusDuplicates() {
+  const { verifiedDuplicatePairs } = require('./schedulingRequests');
+  const client = await pool.connect();
+  let archived = 0;
+  try {
+    await client.query('BEGIN');
+    // Serializa a limpeza com outras execuções e protege os registros analisados.
+    await client.query('SELECT pg_advisory_xact_lock(73142, 991)');
+    const { rows: requests } = await client.query(
+      `SELECT * FROM requests WHERE milvus_codigo IS NOT NULL
+       AND status = 'Aberta' FOR UPDATE`
+    );
+    for (const { child, parent, reason } of verifiedDuplicatePairs(requests)) {
+      if (child.agendado_para || child.assigned_technician || child.relatorio_visita
+        || child.hora_checkin || child.hora_checkout || child.concluded_at
+        || child.milvus_codigo === parent.milvus_codigo) continue;
+      const { rows: budgets } = await client.query('SELECT * FROM budgets WHERE request_id = $1 FOR UPDATE', [child.id]);
+      if (budgets.some((b) => b.status !== 'Rascunho' || b.aprovado_em || b.autorizado_por)) continue;
+      const { rows: protectedRows } = await client.query(
+        `SELECT 1 FROM contratos WHERE request_id = $1
+         UNION ALL SELECT 1 FROM visita_aceites WHERE request_id = $1 LIMIT 1`, [child.id]
+      );
+      if (protectedRows.length) continue;
+      const { rows: items } = await client.query(
+        'SELECT * FROM orcamento_itens WHERE orcamento_id = ANY($1::text[])', [budgets.map((b) => b.id)]
+      );
+      const { rows: pending } = await client.query(
+        'SELECT * FROM milvus_chamados_pendentes WHERE request_id = $1 FOR UPDATE', [child.id]
+      );
+      const saved = await client.query(
+        `INSERT INTO milvus_duplicados_arquivados (codigo, principal_codigo, arquivado_em, dados)
+         VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT DO NOTHING RETURNING codigo`,
+        [child.milvus_codigo, parent.milvus_codigo, now(), JSON.stringify({ request: child, budgets, items, pending, reason })]
+      );
+      if (!saved.rowCount) continue;
+      await client.query('UPDATE milvus_chamados_pendentes SET request_id = NULL, status = $2, auto_observacao = $3 WHERE request_id = $1',
+        [child.id, 'ignorado', `Duplicado arquivado. Principal #${parent.milvus_codigo}.`]);
+      await client.query('DELETE FROM orcamento_itens WHERE orcamento_id = ANY($1::text[])', [budgets.map((b) => b.id)]);
+      await client.query('DELETE FROM budgets WHERE request_id = $1', [child.id]);
+      await client.query('DELETE FROM requests WHERE id = $1', [child.id]);
+      archived++;
+    }
+    await client.query('COMMIT');
+    return archived;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+
 async function getNextMilvusRequestToVerify() {
   const { rows } = await pool.query(
     `SELECT id, milvus_codigo FROM requests
@@ -1798,6 +1856,7 @@ module.exports = {
   updateMilvusCompletionFlags,
   updateMilvusHierarchy,
   backfillMilvusHierarchy,
+  archiveVerifiedMilvusDuplicates,
   getNextMilvusParent,
   finishMilvusParent,
   deferMilvusParent,
