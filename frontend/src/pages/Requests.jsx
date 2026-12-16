@@ -765,7 +765,10 @@ export default function Requests() {
                   <td>{companyName(req.empresa_id)}</td>
                   <td>{equipmentLabel(req.equipamento_id, req)}</td>
                   <td>{req.milvus_codigo ? <span className="badge badge-aprovado">#{req.milvus_codigo}</span> : <span className="badge badge-rejeitado">Não vinculado</span>}</td>
-                  <td><span className={badgeClass(req.status)}>{req.status}</span></td>
+                  <td>
+                    <span className={badgeClass(req.status)}>{req.status}</span>
+                    {req.milvus_finalizado && <div className="detail-muted">Visita concluída no Milvus</div>}
+                  </td>
                   <td>
                     <span className="request-assignee"><small>Analista</small>{analystName(req.assigned_analyst)}</span>
                     <span className="request-assignee"><small>Técnico</small>{technicianName(req.assigned_technician)}</span>
@@ -962,6 +965,18 @@ export default function Requests() {
                           <div>
                             <strong>Chamado no Milvus</strong>
                             <p>{req.milvus_codigo ? `#${req.milvus_codigo}` : 'Ainda não vinculado'}</p>
+                            {req.milvus_finalizado && <p className="detail-muted">Visita concluída no Milvus</p>}
+                            {req.milvus_codigo && (isGestor || user?.role === 'analista') && (
+                              <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(verifyingMilvus)} onClick={async () => {
+                                setVerifyingMilvus(req.id); setError(''); setSuccess('');
+                                try {
+                                  const { data } = await api.post(`/requests/${req.id}/consultar-status-milvus`);
+                                  setSuccess(data.finalizado ? 'Visita concluída no Milvus. Chamado atualizado.' : 'O chamado continua aberto no Milvus.');
+                                  load();
+                                } catch (err) { setError(err.response?.data?.error || 'Não foi possível consultar o Milvus.'); }
+                                finally { setVerifyingMilvus(''); }
+                              }}>Consultar situação no Milvus</button>
+                            )}
                             {req.solicitante_email && <p className="detail-muted">Contato: {req.solicitante_email}</p>}
                           </div>
                           <div>
@@ -1070,10 +1085,12 @@ export default function Requests() {
                         )}
                         {req.status === 'Concluída' && req.milvus_codigo && (
                           <div className="detail-muted">
-                            <p>{req.milvus_conclusao_enviada_em
+                            <p>{req.milvus_finalizado
+                              ? 'Visita concluída no Milvus.'
+                              : req.milvus_conclusao_enviada_em
                               ? `✓ Encerramento enviado ao Milvus em ${formatDateTime(req.milvus_conclusao_enviada_em)}.`
                               : 'Encerramento anterior sem confirmação de envio ao Milvus.'}</p>
-                            {!req.milvus_conclusao_enviada_em && (isTech || isGestor) && req.relatorio_visita && (
+                            {!req.milvus_finalizado && !req.milvus_conclusao_enviada_em && (isTech || isGestor) && req.relatorio_visita && (
                               <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(verifyingMilvus)} onClick={async () => {
                                 setVerifyingMilvus(req.id); setError(''); setSuccess('');
                                 try {

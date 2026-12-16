@@ -180,6 +180,7 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_codigo TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_id TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_finalizado BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_status_verificado_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_conclusao_enviada_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS data_aprovacao_cliente TEXT;
@@ -1268,10 +1269,15 @@ async function updateRequestForTechnicianBooking(id, patch, technicianId) {
 async function updateMilvusCompletionFlags(tickets) {
   if (!tickets.length) return;
   await pool.query(
-    `UPDATE requests r SET milvus_finalizado = t.finalizado
+    `UPDATE requests r SET milvus_finalizado = t.finalizado,
+       milvus_status_verificado_em = $2,
+       status = CASE WHEN t.finalizado AND r.status IN ('Aberta', 'Agendada', 'Em Atendimento')
+                     THEN 'Concluída' ELSE r.status END,
+       concluded_at = CASE WHEN t.finalizado AND r.status IN ('Aberta', 'Agendada', 'Em Atendimento')
+                           THEN COALESCE(r.concluded_at, $2) ELSE r.concluded_at END
      FROM jsonb_to_recordset($1::jsonb) AS t(codigo text, finalizado boolean)
-     WHERE r.milvus_codigo = t.codigo AND r.milvus_finalizado IS DISTINCT FROM t.finalizado`,
-    [JSON.stringify(tickets)]
+     WHERE r.milvus_codigo = t.codigo`,
+    [JSON.stringify(tickets), now()]
   );
   await pool.query(
     `UPDATE milvus_chamados_pendentes SET status = 'ignorado'
@@ -1280,6 +1286,20 @@ async function updateMilvusCompletionFlags(tickets) {
      )`,
     [JSON.stringify(tickets)]
   );
+}
+
+async function getNextMilvusRequestToVerify() {
+  const { rows } = await pool.query(
+    `SELECT id, milvus_codigo FROM requests
+     WHERE NULLIF(milvus_codigo, '') IS NOT NULL AND NOT milvus_finalizado
+       AND status IN ('Aberta', 'Agendada', 'Em Atendimento')
+     ORDER BY milvus_status_verificado_em ASC NULLS FIRST, criado_em ASC LIMIT 1`
+  );
+  return rows[0] || null;
+}
+
+async function markMilvusRequestChecked(id) {
+  await pool.query('UPDATE requests SET milvus_status_verificado_em = $2 WHERE id = $1', [id, now()]);
 }
 
 async function deleteRequest(id) {
@@ -1689,6 +1709,8 @@ module.exports = {
   withRequestCompletionLock,
   updateRequestForTechnicianBooking,
   updateMilvusCompletionFlags,
+  getNextMilvusRequestToVerify,
+  markMilvusRequestChecked,
   deleteRequest,
   getBudgets,
   getBudgetById,

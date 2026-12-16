@@ -37,6 +37,10 @@ export default function MilvusIntegration() {
     {runs.map((run) => <div key={run.id} className="panel-card">
       <strong>{new Date(run.iniciado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} · {run.status}</strong>
       <p>{run.erro || `${run.resultado?.encontrados || 0} encontrados · ${run.resultado?.novos || 0} novos · ${run.resultado?.importados_automaticamente || 0} importados · ${run.resultado?.aguardando_revisao || 0} em revisão`}</p>
+      {run.resultado?.consulta && <p className="detail-muted">
+        {run.resultado.consulta.categoria?.categoria_secundaria || run.resultado.consulta.categoria?.categoria_primaria}
+        {' · '}Página {run.resultado.consulta.pagina} de {run.resultado.consulta.ultima_pagina}
+      </p>}
     </div>)}
     <h3>Chamados aguardando revisão</h3>
     {pending.slice(0, 20).map((ticket) => <p key={ticket.id}>#{ticket.milvus_codigo} · {ticket.cliente_nome || 'Empresa não identificada'} · {ticket.auto_observacao || 'Revisão pendente'}</p>)}

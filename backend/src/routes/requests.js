@@ -1022,6 +1022,27 @@ async function updateRequestRoute(req, res, next) {
   }
 }
 
+router.post('/:id/consultar-status-milvus', requireRole('analista', 'gestor'), async (req, res, next) => {
+  try {
+    const request = await db.getRequestById(req.params.id);
+    if (!request?.milvus_codigo) return res.status(404).json({ error: 'Chamado vinculado ao Milvus não encontrado.' });
+    if (!process.env.MILVUS_API_TOKEN) return res.status(503).json({ error: 'Integração Milvus não configurada.' });
+    const { reserveMilvusListRequest, buscarChamadoPorCodigo } = require('../lib/milvus');
+    const { getMilvusCompletion } = require('../lib/milvusTicketStatus');
+    if (!reserveMilvusListRequest()) return res.status(429).json({ error: 'Aguarde um minuto para consultar o Milvus novamente.' });
+    const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
+    const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
+    if (!ticket || finalizado === null) {
+      await db.markMilvusRequestChecked(request.id);
+      return res.status(404).json({ error: 'O Milvus não confirmou a situação deste ticket. O chamado foi mantido.' });
+    }
+    await db.updateMilvusCompletionFlags([{ codigo: String(request.milvus_codigo), finalizado }]);
+    res.json({ finalizado, request: await db.getRequestById(request.id) });
+  } catch (err) {
+    res.status(502).json({ error: 'Não foi possível consultar o Milvus. O chamado foi mantido.' });
+  }
+});
+
 router.post('/:id/verificar-encerramento-milvus', requireRole('tecnico', 'gestor'), async (req, res, next) => {
   try {
     const result = await db.withRequestCompletionLock(req.params.id, async () => {

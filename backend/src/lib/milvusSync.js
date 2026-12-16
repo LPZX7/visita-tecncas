@@ -2,6 +2,8 @@ const crypto = require('crypto');
 const db = require('./db');
 const {
   listarChamadosVisitaTecnica,
+  reserveMilvusListRequest,
+  buscarChamadoPorCodigo,
   listarClientes,
   buscarClientePorDocumento,
   criarChamado,
@@ -82,8 +84,27 @@ async function runMilvusTicketSync() {
     novos,
     importados_automaticamente: automatico.importados,
     aguardando_revisao: automatico.aguardando_revisao,
-    chamados_importados: automatico.request_ids
+    chamados_importados: automatico.request_ids,
+    consulta: lista.consulta || null
   };
+}
+
+async function verifyNextMilvusRequest() {
+  if (!process.env.MILVUS_API_TOKEN) return;
+  const request = await db.getNextMilvusRequestToVerify();
+  if (!request || !reserveMilvusListRequest()) return;
+  try {
+    const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
+    const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
+    if (finalizado !== null) {
+      await db.updateMilvusCompletionFlags([{ codigo: String(request.milvus_codigo), finalizado }]);
+    } else {
+      await db.markMilvusRequestChecked(request.id);
+    }
+  } catch (error) {
+    await db.markMilvusRequestChecked(request.id);
+    throw error;
+  }
 }
 
 function firstText(...values) {
@@ -579,6 +600,7 @@ async function syncRequestDisapprovalToMilvus(request, { actor, previousReport }
 
 module.exports = {
   syncMilvusChamados,
+  verifyNextMilvusRequest,
   syncMilvusClientes,
   syncMilvusClienteEnderecos,
   ensureRequestInMilvus,

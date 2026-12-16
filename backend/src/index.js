@@ -6,7 +6,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const routes = require('./routes');
 const { initDb } = require('./lib/db');
-const { syncMilvusChamados, syncMilvusClientes } = require('./lib/milvusSync');
+const { syncMilvusChamados, syncMilvusClientes, verifyNextMilvusRequest } = require('./lib/milvusSync');
 const { saveMilvusSyncRun } = require('./lib/db');
 const { randomUUID } = require('crypto');
 
@@ -117,9 +117,18 @@ const port = process.env.PORT || 4100;
         }
       };
 
-      runMilvusClientSync().then(runMilvusSync);
+      let syncTicks = 0;
+      const verifyMilvusRequest = () => verifyNextMilvusRequest().catch((err) => {
+        console.error('[milvus] Falha ao verificar situação do chamado:', err.message);
+      });
+      runMilvusClientSync().then(runMilvusSync).finally(() => {
+        setInterval(() => {
+          syncTicks++;
+          if (syncTicks % 4 === 0) runMilvusSync();
+          else verifyMilvusRequest();
+        }, 75 * 1000);
+      });
       setInterval(runMilvusClientSync, 6 * 60 * 60 * 1000);
-      setInterval(runMilvusSync, 5 * 60 * 1000);
     }
 
   } catch (err) {

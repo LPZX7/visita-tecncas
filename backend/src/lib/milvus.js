@@ -1,18 +1,26 @@
 const BASE_URL = 'https://apiintegracao.milvus.com.br/api';
 const CATEGORIA_VISITA_TECNICA = 'Visita Tecnica Mirontec';
 const CATEGORIA_PRIMARIA_VISITA_TECNICA = 'Catraca';
+const CATEGORIA_BRACO_CATRACA = 'Braço da catraca Solto/Danificado';
 
 function getToken() {
   return process.env.MILVUS_API_TOKEN;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ticketScopes = [
   { categoria_primaria: CATEGORIA_PRIMARIA_VISITA_TECNICA, status: 'Todos' },
+  { categoria_secundaria: CATEGORIA_BRACO_CATRACA, status: 'Todos' },
   { categoria_secundaria: CATEGORIA_VISITA_TECNICA, status: 'Todos' }
 ];
-const nextTicketPages = [1, 1];
-let nextTicketScope = 0;
+const nextTicketPages = ticketScopes.map(() => 1);
+let nextTicketScope = 1;
+let nextListRequestAt = 0;
+
+function reserveMilvusListRequest() {
+  if (Date.now() < nextListRequestAt) return false;
+  nextListRequestAt = Date.now() + 65000;
+  return true;
+}
 
 async function listarChamadosVisitaTecnica() {
   const token = getToken();
@@ -21,35 +29,38 @@ async function listarChamadosVisitaTecnica() {
     return [];
   }
 
-  let lastErr;
+  if (!reserveMilvusListRequest()) {
+    const error = new Error('Aguarde um minuto antes de sincronizar novamente com o Milvus.');
+    error.statusCode = 429;
+    error.expose = true;
+    throw error;
+  }
   const scope = nextTicketScope;
   const page = nextTicketPages[scope];
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const res = await fetch(`${BASE_URL}/chamado/listagem?total_registros=200&pagina=${page}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: token },
-        body: JSON.stringify({
-          filtro_body: ticketScopes[scope]
-        })
-      });
-
-      if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`Milvus listagem falhou (${res.status}): ${text.slice(0, 200)}`);
-      }
-
-      const data = await res.json();
-      const lastPage = Number(data.meta?.paginate?.last_page || 1);
-      nextTicketPages[scope] = page < lastPage ? page + 1 : 1;
-      nextTicketScope = (scope + 1) % ticketScopes.length;
-      return data.lista || [];
-    } catch (err) {
-      lastErr = err;
-      if (attempt < 3) await sleep(2000 * attempt);
-    }
+  // A API documenta um intervalo superior a um minuto entre listagens.
+  const res = await fetch(`${BASE_URL}/chamado/listagem?total_registros=200&pagina=${page}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: token },
+    body: JSON.stringify({ filtro_body: ticketScopes[scope] })
+  });
+  if (!res.ok) {
+    const error = new Error(res.status === 429
+      ? 'O Milvus limitou a consulta. Aguarde um minuto e tente novamente.'
+      : `Milvus listagem falhou (${res.status}).`);
+    error.statusCode = res.status === 429 ? 429 : 502;
+    error.expose = true;
+    throw error;
   }
-  throw lastErr;
+  const data = await res.json();
+  if (data.status_code && Number(data.status_code) >= 400) {
+    throw new Error(`Milvus listagem recusada (${data.status_code}).`);
+  }
+  const lastPage = Math.max(1, Number(data.meta?.paginate?.last_page) || 1);
+  nextTicketPages[scope] = page < lastPage ? page + 1 : 1;
+  nextTicketScope = (scope + 1) % ticketScopes.length;
+  return Object.assign(Array.isArray(data.lista) ? data.lista : [], {
+    consulta: { categoria: ticketScopes[scope], pagina: page, ultima_pagina: lastPage }
+  });
 }
 
 async function listarClientes() {
@@ -214,10 +225,10 @@ async function finalizarChamado({ ticketCodigo, servicoRealizado }) {
 }
 
 module.exports = {
+  reserveMilvusListRequest,
   listarChamadosVisitaTecnica,
   listarClientes,
   buscarClientePorDocumento,
-  buscarChamadoPorCodigo,
   buscarChamadoPorCodigo,
   criarChamado,
   atualizarResponsavelChamado,
