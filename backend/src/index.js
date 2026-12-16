@@ -118,16 +118,22 @@ const port = process.env.PORT || 4100;
       };
 
       let syncTicks = 0;
-      const verifyMilvusRequest = () => verifyNextMilvusRequest().catch((err) => {
-        console.error('[milvus] Falha ao verificar situação do chamado:', err.message);
-      });
-      runMilvusClientSync().then(runMilvusSync).finally(() => {
-        setInterval(() => {
+      let working = false;
+      const runAutomaticCycle = async () => {
+        if (working) return;
+        working = true;
+        try {
           syncTicks++;
-          if (syncTicks % 4 === 0) runMilvusSync();
-          else verifyMilvusRequest();
-        }, 75 * 1000);
-      });
+          if (syncTicks % 3 === 0) await verifyNextMilvusRequest();
+          else await runMilvusSync();
+        } catch (err) {
+          console.error('[milvus] Falha na verificação automática:', err.message);
+        } finally {
+          working = false;
+        }
+      };
+      runMilvusClientSync().then(runAutomaticCycle);
+      setInterval(runAutomaticCycle, 75 * 1000);
       setInterval(runMilvusClientSync, 6 * 60 * 60 * 1000);
     }
 

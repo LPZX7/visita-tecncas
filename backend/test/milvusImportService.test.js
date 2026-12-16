@@ -62,6 +62,8 @@ test('sincronização importa para Chamados sem equipamento ou email e devolve o
 
 test('sincronização devolve os chamados criados para a tela Chamados', async (t) => {
   const originalLock = db.withRequestCompletionLock;
+  const originalReserve = db.reserveMilvusConsulta;
+  const originalAdvance = db.advanceMilvusConsulta;
   const originalToken = process.env.MILVUS_API_TOKEN;
   process.env.MILVUS_API_TOKEN = 'token-de-teste';
   db.withRequestCompletionLock = async (_id, action) => ({ value: await action() });
@@ -72,6 +74,8 @@ test('sincronização devolve os chamados criados para a tela Chamados', async (
   delete require.cache[syncModulePath];
   t.after(() => {
     db.withRequestCompletionLock = originalLock;
+    db.reserveMilvusConsulta = originalReserve;
+    db.advanceMilvusConsulta = originalAdvance;
     if (originalToken === undefined) delete process.env.MILVUS_API_TOKEN;
     else process.env.MILVUS_API_TOKEN = originalToken;
     db.getMilvusPendentesByCodigos = originalPendingLookup;
@@ -81,6 +85,8 @@ test('sincronização devolve os chamados criados para a tela Chamados', async (
   });
 
   db.getMilvusPendentesByCodigos = async () => [];
+  db.reserveMilvusConsulta = async () => ({ categoria: 1, paginas: [1, 1, 1] });
+  db.advanceMilvusConsulta = async () => {};
   milvus.listarChamadosVisitaTecnica = async () => [];
   importService.autoImportMilvusPendentes = async () => ({
     importados: 1,

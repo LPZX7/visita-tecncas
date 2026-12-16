@@ -12,31 +12,15 @@ const ticketScopes = [
   { categoria_secundaria: CATEGORIA_BRACO_CATRACA, status: 'Todos' },
   { categoria_secundaria: CATEGORIA_VISITA_TECNICA, status: 'Todos' }
 ];
-const nextTicketPages = ticketScopes.map(() => 1);
-let nextTicketScope = 1;
-let nextListRequestAt = 0;
-
-function reserveMilvusListRequest() {
-  if (Date.now() < nextListRequestAt) return false;
-  nextListRequestAt = Date.now() + 65000;
-  return true;
-}
-
-async function listarChamadosVisitaTecnica() {
+async function listarChamadosVisitaTecnica({ categoria = 1, pagina = 1 } = {}) {
   const token = getToken();
   if (!token) {
     console.warn('[milvus] MILVUS_API_TOKEN não configurado — sincronização ignorada');
     return [];
   }
 
-  if (!reserveMilvusListRequest()) {
-    const error = new Error('Aguarde um minuto antes de sincronizar novamente com o Milvus.');
-    error.statusCode = 429;
-    error.expose = true;
-    throw error;
-  }
-  const scope = nextTicketScope;
-  const page = nextTicketPages[scope];
+  const scope = Number.isInteger(categoria) && ticketScopes[categoria] ? categoria : 1;
+  const page = Number.isInteger(pagina) && pagina > 0 ? pagina : 1;
   // A API documenta um intervalo superior a um minuto entre listagens.
   const res = await fetch(`${BASE_URL}/chamado/listagem?total_registros=200&pagina=${page}`, {
     method: 'POST',
@@ -56,10 +40,8 @@ async function listarChamadosVisitaTecnica() {
     throw new Error(`Milvus listagem recusada (${data.status_code}).`);
   }
   const lastPage = Math.max(1, Number(data.meta?.paginate?.last_page) || 1);
-  nextTicketPages[scope] = page < lastPage ? page + 1 : 1;
-  nextTicketScope = (scope + 1) % ticketScopes.length;
   return Object.assign(Array.isArray(data.lista) ? data.lista : [], {
-    consulta: { categoria: ticketScopes[scope], pagina: page, ultima_pagina: lastPage }
+    consulta: { categoria: ticketScopes[scope], indice: scope, pagina: page, ultima_pagina: lastPage }
   });
 }
 
@@ -225,7 +207,6 @@ async function finalizarChamado({ ticketCodigo, servicoRealizado }) {
 }
 
 module.exports = {
-  reserveMilvusListRequest,
   listarChamadosVisitaTecnica,
   listarClientes,
   buscarClientePorDocumento,

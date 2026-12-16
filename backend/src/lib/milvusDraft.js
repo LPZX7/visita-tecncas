@@ -193,6 +193,8 @@ function chooseUniqueBest(scored) {
 function matchCompanyFromTicket(pendente, companies = [], units = []) {
   const raw = parseRawTicket(pendente);
   const clientName = normalizeText(pendente?.cliente_nome || rawValue(raw, ['cliente', 'cliente_nome', 'razao_social']));
+  const sourceName = String(pendente?.cliente_nome || rawValue(raw, ['cliente', 'cliente_nome', 'razao_social']));
+  const clientSegments = new Set(sourceName.split(/\s+[-–—|]\s+/).map(normalizeText).filter(Boolean));
   const ticketEmails = new Set(splitEmails(pendente?.cliente_email || rawValue(raw, ['email_conferencia', 'cliente_email', 'email'])));
   const document = onlyDigits(rawValue(raw, ['cliente_documento', 'documento_cliente', 'cnpj', 'cpf_cnpj']));
   const clientToken = rawValue(raw, ['cliente_token', 'token_cliente', 'cliente_id']);
@@ -206,6 +208,7 @@ function matchCompanyFromTicket(pendente, companies = [], units = []) {
     if (units.some((unit) => unit.empresa_id === company.id && splitEmails(unit.email).some((email) => ticketEmails.has(email)))) score += 85;
     const names = [normalizeText(company.razao_social), normalizeText(company.nome_fantasia)].filter(Boolean);
     if (clientName && names.some((name) => name === clientName)) score += 80;
+    else if (names.some((name) => clientSegments.has(name))) score += 80;
     else if (clientName.length >= 4 && names.some((name) => name.includes(clientName) || clientName.includes(name))) score += 55;
     scored.set(company, score);
   }

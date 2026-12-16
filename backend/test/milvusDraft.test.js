@@ -85,6 +85,13 @@ test('identifica empresa por qualquer email válido de uma lista cadastrada', ()
   assert.equal(matchCompanyFromTicket(ticket, companies, []).id, 'c1');
 });
 
+test('identifica empresa no nome composto do cliente sem escolher entre empresas iguais', () => {
+  const ticket = { cliente_nome: 'VIVA FOOD - CYLOG' };
+  const company = { id: 'c1', razao_social: 'VIVA FOOD' };
+  assert.equal(matchCompanyFromTicket(ticket, [company], []), company);
+  assert.equal(matchCompanyFromTicket(ticket, [company, { id: 'c2', razao_social: 'VIVA FOOD' }], []), null);
+});
+
 test('não escolhe automaticamente uma empresa apenas por nome parcialmente parecido', () => {
   const company = { id: 'c1', razao_social: 'Empresa X Serviços' };
   const ticket = { cliente_nome: 'Empresa X', descricao: 'Visita técnica' };

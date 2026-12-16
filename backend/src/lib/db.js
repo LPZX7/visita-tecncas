@@ -353,6 +353,15 @@ const SCHEMA_SQL = `
   );
   ALTER TABLE milvus_sync_runs ENABLE ROW LEVEL SECURITY;
   REVOKE ALL ON TABLE milvus_sync_runs FROM PUBLIC, anon, authenticated, service_role;
+  CREATE TABLE IF NOT EXISTS milvus_consulta_controle (
+    id INTEGER PRIMARY KEY,
+    proxima_em TIMESTAMPTZ NOT NULL DEFAULT '-infinity',
+    categoria INTEGER NOT NULL DEFAULT 1,
+    paginas JSONB NOT NULL DEFAULT '[1,1,1]'::jsonb
+  );
+  ALTER TABLE milvus_consulta_controle ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON TABLE milvus_consulta_controle FROM PUBLIC, anon, authenticated, service_role;
+  INSERT INTO milvus_consulta_controle (id) VALUES (1) ON CONFLICT DO NOTHING;
   DO $$
   BEGIN
     IF NOT EXISTS (
@@ -1511,6 +1520,25 @@ async function saveMilvusSyncRun(run) {
   );
 }
 
+async function reserveMilvusConsulta() {
+  const { rows } = await pool.query(
+    `UPDATE milvus_consulta_controle SET proxima_em = clock_timestamp() + interval '65 seconds'
+     WHERE id = 1 AND proxima_em <= clock_timestamp()
+     RETURNING categoria, paginas`
+  );
+  return rows[0] || null;
+}
+
+async function advanceMilvusConsulta(categoria, pagina, ultimaPagina) {
+  await pool.query(
+    `UPDATE milvus_consulta_controle
+     SET categoria = ($1::integer + 1) % 3,
+         paginas = jsonb_set(paginas, ARRAY[($1::integer)::text], to_jsonb($2::integer))
+     WHERE id = 1 AND categoria = $1`,
+    [categoria, pagina < ultimaPagina ? pagina + 1 : 1]
+  );
+}
+
 async function getMilvusSyncRuns() {
   const { rows } = await pool.query('SELECT * FROM milvus_sync_runs ORDER BY iniciado_em DESC LIMIT 10');
   return rows;
@@ -1736,6 +1764,8 @@ module.exports = {
   deleteVisitaAceiteByRequestId,
   getMilvusPendentesByCodigos,
   saveMilvusSyncRun,
+  reserveMilvusConsulta,
+  advanceMilvusConsulta,
   getMilvusSyncRuns,
   createMilvusPendente,
   getMilvusPendentes,

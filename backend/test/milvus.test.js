@@ -12,21 +12,17 @@ test('prioriza a categoria de braço e percorre páginas respeitando o limite do
   const previousToken = process.env.MILVUS_API_TOKEN;
   process.env.MILVUS_API_TOKEN = 'token-de-teste';
   const filters = [];
-  let time = 1000000;
-  t.mock.method(Date, 'now', () => time);
   t.mock.method(global, 'fetch', async (url, options) => {
     filters.push({ url, filter: JSON.parse(options.body).filtro_body });
     return Response.json({ meta: { paginate: { last_page: 2 } }, lista: [{ codigo: 7602 }] });
   });
   try {
-    const tickets = await listarChamadosVisitaTecnica();
+    const tickets = await listarChamadosVisitaTecnica({ categoria: 1, pagina: 1 });
     assert.equal(tickets[0].codigo, 7602);
     assert.equal(filters[0].filter.categoria_secundaria, 'Braço da catraca Solto/Danificado');
-    await assert.rejects(listarChamadosVisitaTecnica(), /Aguarde/);
-    for (let i = 0; i < 3; i++) {
-      time += 65001;
-      await listarChamadosVisitaTecnica();
-    }
+    await listarChamadosVisitaTecnica({ categoria: 2, pagina: 1 });
+    await listarChamadosVisitaTecnica({ categoria: 0, pagina: 1 });
+    await listarChamadosVisitaTecnica({ categoria: 1, pagina: 2 });
     assert.equal(filters[1].filter.categoria_secundaria, 'Visita Tecnica Mirontec');
     assert.equal(filters[2].filter.categoria_primaria, 'Catraca');
     assert.match(filters[3].url, /pagina=2/);

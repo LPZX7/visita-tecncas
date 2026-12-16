@@ -71,7 +71,6 @@ export default function MilvusImport() {
   const [drafts, setDrafts] = useState({});
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [syncing, setSyncing] = useState(false);
   const [statusFilter, setStatusFilter] = useState('pendente');
 
   const load = (status = statusFilter) => {
@@ -83,6 +82,8 @@ export default function MilvusImport() {
 
   useEffect(() => {
     load(statusFilter);
+    const timer = setInterval(() => load(statusFilter), 30000);
+    return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter]);
 
@@ -137,26 +138,6 @@ export default function MilvusImport() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendentes, companies, units, equipments]);
 
-  const sync = async () => {
-    setSyncing(true);
-    setError('');
-    setSuccess('');
-    try {
-      const res = await api.post('/milvus-import/sync');
-      const message = `Sincronizado: ${res.data.novos} novo(s), ${res.data.importados_automaticamente || 0} importado(s) automaticamente e ${res.data.aguardando_revisao || 0} aguardando revisão.`;
-      const importedRequestId = res.data.chamados_importados?.[0];
-      if (importedRequestId) {
-        navigate(`/requests#request-${importedRequestId}`, { state: { milvusImportSuccess: message } });
-        return;
-      }
-      setSuccess(message);
-      load();
-    } catch (err) {
-      setError(err.response?.data?.error || 'Erro ao sincronizar com o Milvus');
-    } finally {
-      setSyncing(false);
-    }
-  };
 
   const importar = async (id) => {
     setError('');
@@ -203,9 +184,6 @@ export default function MilvusImport() {
       {success && <div className="alert alert-success">{success}</div>}
 
       <div className="row-actions" style={{ marginBottom: 20 }}>
-        <button type="button" className="btn btn-outline" onClick={sync} disabled={syncing}>
-          {syncing ? 'Sincronizando...' : 'Sincronizar agora'}
-        </button>
         <select className="form-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ maxWidth: 220 }}>
           <option value="pendente">Pendentes</option>
           <option value="importado">Importados</option>

@@ -2,7 +2,6 @@ const crypto = require('crypto');
 const db = require('./db');
 const {
   listarChamadosVisitaTecnica,
-  reserveMilvusListRequest,
   buscarChamadoPorCodigo,
   listarClientes,
   buscarClientePorDocumento,
@@ -37,7 +36,11 @@ async function syncMilvusChamados() {
 
 async function runMilvusTicketSync() {
   if (!process.env.MILVUS_API_TOKEN) throw milvusError('A integração com o Milvus não está configurada.', 503);
-  const lista = await listarChamadosVisitaTecnica();
+  const controle = await db.reserveMilvusConsulta();
+  if (!controle) return { agendada: true };
+  const categoria = Number(controle.categoria);
+  const pagina = Number(controle.paginas[categoria]) || 1;
+  const lista = await listarChamadosVisitaTecnica({ categoria, pagina });
   const validTickets = lista.filter((ticket) => ticket.codigo !== undefined && ticket.codigo !== null);
   const completionFlags = validTickets.flatMap((ticket) => {
     const finalizado = getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao);
@@ -79,6 +82,7 @@ async function runMilvusTicketSync() {
     console.error('[milvus-auto] Falha ao processar a fila automática:', error.message);
   }
 
+  await db.advanceMilvusConsulta(categoria, pagina, lista.consulta?.ultima_pagina || 1);
   return {
     encontrados: lista.length,
     novos,
@@ -92,7 +96,7 @@ async function runMilvusTicketSync() {
 async function verifyNextMilvusRequest() {
   if (!process.env.MILVUS_API_TOKEN) return;
   const request = await db.getNextMilvusRequestToVerify();
-  if (!request || !reserveMilvusListRequest()) return;
+  if (!request || !await db.reserveMilvusConsulta()) return;
   try {
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
     const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
@@ -320,6 +324,7 @@ async function syncMilvusClientes() {
 
     if (!existing) {
       const created = await db.createCompany(incoming);
+      savedCompany = created;
       byDocument.set(incoming.cnpj, created);
       if (incoming.milvus_cliente_token) byToken.set(incoming.milvus_cliente_token, created);
       novos++;

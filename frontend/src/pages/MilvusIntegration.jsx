@@ -5,31 +5,23 @@ import api from '../api';
 export default function MilvusIntegration() {
   const [runs, setRuns] = useState([]);
   const [pending, setPending] = useState([]);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   async function load() {
     const [history, queue] = await Promise.all([api.get('/milvus-import/historico'), api.get('/milvus-import', { params: { status: 'pendente' } })]);
     setRuns(history.data);
     setPending(queue.data);
   }
-  useEffect(() => { load().catch(() => setError('Não foi possível carregar a integração.')); }, []);
-  async function sync() {
-    setBusy(true); setError(''); setMessage('');
-    try {
-      const { data } = await api.post('/milvus-import/sync');
-      setMessage(`Sincronização concluída. ${data.novos} novos, ${data.importados_automaticamente} importados.`);
-      await load();
-    } catch (err) { setError(err.response?.data?.error || 'Falha ao sincronizar.'); }
-    finally { setBusy(false); }
-  }
+  useEffect(() => {
+    const refresh = () => load().then(() => setError('')).catch(() => setError('Não foi possível carregar a integração.'));
+    refresh();
+    const timer = setInterval(refresh, 30000);
+    return () => clearInterval(timer);
+  }, []);
   return <div>
     <h2 className="page-title">Integração Milvus</h2>
-    <p className="section-text">Acompanhe as sincronizações e os chamados que precisam de revisão.</p>
+    <p className="section-text">A sincronização acontece automaticamente. Esta tela se atualiza a cada 30 segundos.</p>
     {error && <div className="alert alert-error">{error}</div>}
-    {message && <div className="alert alert-success">{message}</div>}
     <div className="row-actions">
-      <button className="btn btn-primary" onClick={sync} disabled={busy}>{busy ? 'Sincronizando…' : 'Sincronizar agora'}</button>
       <Link className="btn btn-outline" to="/milvus-import">Revisar chamados pendentes ({pending.length})</Link>
     </div>
     <h3>Últimas sincronizações</h3>

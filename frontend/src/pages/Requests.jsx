@@ -184,6 +184,10 @@ export default function Requests() {
 
   useEffect(() => {
     load();
+    const timer = window.setInterval(() => {
+      api.get('/requests').then((res) => setRequests(res.data)).catch(() => {});
+    }, 30000);
+    return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -207,11 +211,12 @@ export default function Requests() {
     if (location.state?.companyVisitError) setError(location.state.companyVisitError);
   }, [location.state]);
 
+  const targetRequestId = location.hash.startsWith('#request-') ? location.hash.slice('#request-'.length) : '';
+  const targetRequestIndex = targetRequestId ? requests.findIndex((request) => request.id === targetRequestId) : -1;
   useEffect(() => {
-    const targetId = location.hash.startsWith('#request-') ? location.hash.slice('#request-'.length) : '';
-    if (!targetId || requests.length === 0) return undefined;
-    const requestIndex = requests.findIndex((request) => request.id === targetId);
-    if (requestIndex < 0) return undefined;
+    const targetId = targetRequestId;
+    const requestIndex = targetRequestIndex;
+    if (!targetId || requestIndex < 0) return undefined;
 
     setPage(Math.floor(requestIndex / PAGE_SIZE) + 1);
     setExpanded((current) => ({ ...current, [targetId]: true }));
@@ -224,7 +229,7 @@ export default function Requests() {
       window.clearTimeout(scrollTimer);
       window.clearTimeout(highlightTimer);
     };
-  }, [location.hash, requests]);
+  }, [targetRequestId, targetRequestIndex]);
 
   useEffect(() => {
     if (user?.role !== 'cliente' || !user?.empresa_id || (companies.length === 0 && units.length === 0)) return;

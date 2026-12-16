@@ -1027,9 +1027,9 @@ router.post('/:id/consultar-status-milvus', requireRole('analista', 'gestor'), a
     const request = await db.getRequestById(req.params.id);
     if (!request?.milvus_codigo) return res.status(404).json({ error: 'Chamado vinculado ao Milvus não encontrado.' });
     if (!process.env.MILVUS_API_TOKEN) return res.status(503).json({ error: 'Integração Milvus não configurada.' });
-    const { reserveMilvusListRequest, buscarChamadoPorCodigo } = require('../lib/milvus');
+    const { buscarChamadoPorCodigo } = require('../lib/milvus');
     const { getMilvusCompletion } = require('../lib/milvusTicketStatus');
-    if (!reserveMilvusListRequest()) return res.status(429).json({ error: 'Aguarde um minuto para consultar o Milvus novamente.' });
+    if (!await db.reserveMilvusConsulta()) return res.status(429).json({ error: 'A consulta automática está em andamento. Tente novamente depois.' });
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
     const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
     if (!ticket || finalizado === null) {
