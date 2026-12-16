@@ -182,6 +182,7 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_finalizado BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_status_verificado_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_status_confirmado BOOLEAN NOT NULL DEFAULT FALSE;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_ticket_pai TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_conclusao_enviada_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS data_aprovacao_cliente TEXT;
@@ -363,6 +364,12 @@ const SCHEMA_SQL = `
   ALTER TABLE milvus_consulta_controle ENABLE ROW LEVEL SECURITY;
   REVOKE ALL ON TABLE milvus_consulta_controle FROM PUBLIC, anon, authenticated, service_role;
   INSERT INTO milvus_consulta_controle (id) VALUES (1) ON CONFLICT DO NOTHING;
+  CREATE TABLE IF NOT EXISTS milvus_pais_pendentes (
+    codigo TEXT PRIMARY KEY,
+    verificado_em TEXT
+  );
+  ALTER TABLE milvus_pais_pendentes ENABLE ROW LEVEL SECURITY;
+  REVOKE ALL ON milvus_pais_pendentes FROM PUBLIC, anon, authenticated, service_role;
   DO $$
   BEGIN
     IF NOT EXISTS (
@@ -1298,6 +1305,57 @@ async function updateMilvusCompletionFlags(tickets) {
   );
 }
 
+async function updateMilvusHierarchy(tickets) {
+  if (!tickets.length) return;
+  await pool.query(
+    `UPDATE requests r SET milvus_ticket_pai = t.pai
+     FROM jsonb_to_recordset($1::jsonb) AS t(codigo text, pai text)
+     WHERE r.milvus_codigo = t.codigo AND r.milvus_ticket_pai IS DISTINCT FROM t.pai`,
+    [JSON.stringify(tickets)]
+  );
+  await pool.query(
+    `INSERT INTO milvus_pais_pendentes (codigo)
+     SELECT DISTINCT pai FROM jsonb_to_recordset($1::jsonb) AS t(codigo text, pai text)
+     WHERE pai ~ '^[0-9]+$' AND NOT EXISTS (
+       SELECT 1 FROM requests r WHERE r.milvus_codigo = t.pai
+     ) ON CONFLICT DO NOTHING`, [JSON.stringify(tickets)]
+  );
+}
+
+async function getNextMilvusParent() {
+  const { rows } = await pool.query(
+    `SELECT codigo FROM milvus_pais_pendentes
+     WHERE verificado_em IS NULL OR verificado_em < $1
+     ORDER BY verificado_em ASC NULLS FIRST LIMIT 1`,
+    [new Date(Date.now() - 60 * 60 * 1000).toISOString()]
+  );
+  return rows[0] || null;
+}
+
+async function finishMilvusParent(codigo) {
+  await pool.query('DELETE FROM milvus_pais_pendentes WHERE codigo = $1', [codigo]);
+}
+
+async function deferMilvusParent(codigo) {
+  await pool.query('UPDATE milvus_pais_pendentes SET verificado_em = $2 WHERE codigo = $1', [codigo, now()]);
+}
+
+async function backfillMilvusHierarchy() {
+  const { ticketParentCode } = require('./milvusHierarchy');
+  const { rows } = await pool.query(
+    `SELECT r.milvus_codigo, m.raw_json FROM requests r
+     JOIN milvus_chamados_pendentes m ON m.milvus_codigo = r.milvus_codigo
+     WHERE r.milvus_ticket_pai IS NULL AND m.raw_json IS NOT NULL`
+  );
+  const tickets = rows.flatMap((row) => {
+    try {
+      const pai = ticketParentCode(JSON.parse(row.raw_json));
+      return pai ? [{ codigo: row.milvus_codigo, pai }] : [];
+    } catch { return []; }
+  });
+  await updateMilvusHierarchy(tickets);
+}
+
 async function getNextMilvusRequestToVerify() {
   const { rows } = await pool.query(
     `SELECT id, milvus_codigo FROM requests
@@ -1738,6 +1796,11 @@ module.exports = {
   withRequestCompletionLock,
   updateRequestForTechnicianBooking,
   updateMilvusCompletionFlags,
+  updateMilvusHierarchy,
+  backfillMilvusHierarchy,
+  getNextMilvusParent,
+  finishMilvusParent,
+  deferMilvusParent,
   getNextMilvusRequestToVerify,
   markMilvusRequestChecked,
   deleteRequest,

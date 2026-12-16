@@ -1,5 +1,5 @@
 function isRequestAvailableForScheduling(request, user) {
-  return Boolean(request.milvus_codigo && !request.milvus_finalizado
+  return Boolean(request.milvus_codigo && !request.milvus_finalizado && !request.milvus_ticket_pai
     && !request.hora_checkin && !request.hora_checkout && !request.concluded_at
     && ['Aberta', 'Agendada'].includes(request.status)
     && (user.role !== 'tecnico'

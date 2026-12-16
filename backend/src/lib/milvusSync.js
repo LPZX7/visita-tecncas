@@ -15,6 +15,7 @@ const { isValidEmail, normalizeEmail } = require('./contact');
 const { normalizeText } = require('./milvusDraft');
 const { autoImportMilvusPendentes } = require('./milvusImportService');
 const { getMilvusCompletion } = require('./milvusTicketStatus');
+const { ticketParentCode } = require('./milvusHierarchy');
 
 function milvusError(message, statusCode = 502) {
   const error = new Error(message);
@@ -42,6 +43,11 @@ async function runMilvusTicketSync() {
   const pagina = Number(controle.paginas[categoria]) || 1;
   const lista = await listarChamadosVisitaTecnica({ categoria, pagina });
   const validTickets = lista.filter((ticket) => ticket.codigo !== undefined && ticket.codigo !== null);
+  const hierarchy = validTickets.flatMap((ticket) => {
+    const pai = ticketParentCode(ticket);
+    return pai ? [{ codigo: String(ticket.codigo), pai }] : [];
+  });
+  await db.updateMilvusHierarchy(hierarchy);
   const completionFlags = validTickets.flatMap((ticket) => {
     const finalizado = getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao);
     return finalizado === null ? [] : [{ codigo: String(ticket.codigo), finalizado }];
@@ -76,6 +82,7 @@ async function runMilvusTicketSync() {
 
   let automatico = { importados: 0, aguardando_revisao: 0, request_ids: [] };
   try {
+    await db.backfillMilvusHierarchy();
     automatico = await autoImportMilvusPendentes();
   } catch (error) {
     console.error('[milvus-auto] Falha ao processar a fila automática:', error.message);
@@ -95,10 +102,41 @@ async function runMilvusTicketSync() {
 
 async function verifyNextMilvusRequest() {
   if (!process.env.MILVUS_API_TOKEN) return;
+  const parent = await db.getNextMilvusParent();
+  if (parent) {
+    if (!await db.reserveMilvusConsulta()) return;
+    try {
+      const ticket = await buscarChamadoPorCodigo(parent.codigo);
+      if (ticket && !ticketParentCode(ticket) && getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao) === false) {
+        const existing = await db.getMilvusPendentesByCodigos([parent.codigo]);
+        const requests = await db.getRequests();
+        if (!existing.length && !requests.some((item) => item.milvus_codigo === parent.codigo)) {
+          await db.createMilvusPendente({
+            milvus_codigo: parent.codigo, milvus_id: ticket.id ? String(ticket.id) : null,
+            assunto: ticket.assunto || null, descricao: ticket.descricao || ticket.descricao_html || null,
+            cliente_nome: ticket.cliente || ticket.contato || null,
+            cliente_email: ticket.email_conferencia || null, cliente_telefone: ticket.telefone || null,
+            cliente_contato: ticket.contato || null, raw_json: JSON.stringify(ticket)
+          });
+        }
+        await db.finishMilvusParent(parent.codigo);
+        await autoImportMilvusPendentes();
+      } else {
+        await db.deferMilvusParent(parent.codigo);
+      }
+    } catch (error) {
+      await db.deferMilvusParent(parent.codigo);
+      throw error;
+    }
+    return;
+  }
   const request = await db.getNextMilvusRequestToVerify();
   if (!request || !await db.reserveMilvusConsulta()) return;
   try {
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
+    if (ticket && ticketParentCode(ticket)) {
+      await db.updateMilvusHierarchy([{ codigo: String(request.milvus_codigo), pai: ticketParentCode(ticket) }]);
+    }
     const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
     if (finalizado !== null) {
       await db.updateMilvusCompletionFlags([{ codigo: String(request.milvus_codigo), finalizado }]);

@@ -1,4 +1,5 @@
 const db = require('./db');
+const { ticketParentCode } = require('./milvusHierarchy');
 const { calculateBudgetTotal } = require('./pricing');
 const { isValidEmail, normalizeEmail, resolveContactEmail } = require('./contact');
 const {
@@ -67,6 +68,10 @@ async function cleanupPartialImport({ budget, request }) {
 }
 
 async function importMilvusPendingTicket({ pendente, mapping, actorUser = null, automatic = false, analysis: providedAnalysis = null }) {
+  let raw;
+  try { raw = JSON.parse(pendente.raw_json || '{}'); } catch { raw = {}; }
+  const parent = ticketParentCode(raw);
+  if (parent) throw importError(`Este ticket é filho do principal #${parent}. Agende pelo principal.`, 409);
   const { empresa_id, equipamento_id, unidade_id, urgencia, endereco, solicitante_email } = mapping;
   if (!empresa_id) throw importError('Selecione a empresa');
 
@@ -205,6 +210,15 @@ async function autoImportMilvusPendentes() {
   const requestIds = [];
 
   for (const pendente of pendentes) {
+    let raw;
+    try { raw = JSON.parse(pendente.raw_json || '{}'); } catch { raw = {}; }
+    const parent = ticketParentCode(raw);
+    if (parent) {
+      await db.updateMilvusPendente(pendente.id, {
+        status: 'ignorado', auto_observacao: `Ticket filho do principal #${parent}. Agende pelo principal.`
+      });
+      continue;
+    }
     const resolution = resolveAutomaticTicket(pendente, { companies, units, equipments, parts });
     if (!resolution.ready) {
       await db.updateMilvusPendente(pendente.id, { auto_observacao: resolution.reason });

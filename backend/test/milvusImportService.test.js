@@ -64,6 +64,8 @@ test('sincronização devolve os chamados criados para a tela Chamados', async (
   const originalLock = db.withRequestCompletionLock;
   const originalReserve = db.reserveMilvusConsulta;
   const originalAdvance = db.advanceMilvusConsulta;
+  const originalHierarchy = db.updateMilvusHierarchy;
+  const originalBackfill = db.backfillMilvusHierarchy;
   const originalToken = process.env.MILVUS_API_TOKEN;
   process.env.MILVUS_API_TOKEN = 'token-de-teste';
   db.withRequestCompletionLock = async (_id, action) => ({ value: await action() });
@@ -76,6 +78,8 @@ test('sincronização devolve os chamados criados para a tela Chamados', async (
     db.withRequestCompletionLock = originalLock;
     db.reserveMilvusConsulta = originalReserve;
     db.advanceMilvusConsulta = originalAdvance;
+    db.updateMilvusHierarchy = originalHierarchy;
+    db.backfillMilvusHierarchy = originalBackfill;
     if (originalToken === undefined) delete process.env.MILVUS_API_TOKEN;
     else process.env.MILVUS_API_TOKEN = originalToken;
     db.getMilvusPendentesByCodigos = originalPendingLookup;
@@ -87,6 +91,8 @@ test('sincronização devolve os chamados criados para a tela Chamados', async (
   db.getMilvusPendentesByCodigos = async () => [];
   db.reserveMilvusConsulta = async () => ({ categoria: 1, paginas: [1, 1, 1] });
   db.advanceMilvusConsulta = async () => {};
+  db.updateMilvusHierarchy = async () => {};
+  db.backfillMilvusHierarchy = async () => {};
   milvus.listarChamadosVisitaTecnica = async () => [];
   importService.autoImportMilvusPendentes = async () => ({
     importados: 1,
