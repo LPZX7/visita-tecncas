@@ -6,7 +6,7 @@ const { sendMail, actionEmailHtml } = require('../lib/mailer');
 const { generateVisitReportPdf } = require('../lib/visitReportPdf');
 const { generateTermoConclusaoPdf } = require('../lib/termoConclusaoPdf');
 const { scopeRequestsForClient, isEquipmentAllowedForClient } = require('../lib/scoping');
-const { isRequestAvailableForScheduling } = require('../lib/schedulingRequests');
+const { isRequestAvailableForScheduling, preferOriginalRequests } = require('../lib/schedulingRequests');
 const { ensureRequestInMilvus, syncRequestAssigneeToMilvus, syncRequestScheduleToMilvus, syncRequestScheduleRemovalToMilvus, syncRequestCompletionToMilvus, syncRequestDisapprovalToMilvus } = require('../lib/milvusSync');
 const { buildAutomaticServiceReport, buildCompletionEmail, buildCompletionSummary } = require('../lib/visitCompletion');
 const { isValidEmail, resolveContactEmail } = require('../lib/contact');
@@ -234,7 +234,7 @@ router.get('/available-for-scheduling', requireRole('tecnico', 'analista', 'gest
   try {
     const [requests, companies] = await Promise.all([db.getRequests(), db.getCompanies()]);
     const companyById = new Map(companies.map((company) => [company.id, company]));
-    const available = requests.filter((request) => isRequestAvailableForScheduling(request, req.user));
+    const available = preferOriginalRequests(requests.filter((request) => isRequestAvailableForScheduling(request, req.user)));
     // A seleção precisa somente dos dados da visita e da empresa.
     res.json(available.map(({ id, numero, empresa_id, unidade_id, descricao, endereco, status,
       milvus_codigo, milvus_status_confirmado, agendado_para, agendado_ate, dias_visita }) => ({
