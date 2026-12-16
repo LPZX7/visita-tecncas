@@ -46,7 +46,6 @@ async function runMilvusTicketSync() {
     const finalizado = getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao);
     return finalizado === null ? [] : [{ codigo: String(ticket.codigo), finalizado }];
   });
-  await db.updateMilvusCompletionFlags(completionFlags);
   const completed = new Set(completionFlags.filter((item) => item.finalizado).map((item) => item.codigo));
   const codigos = validTickets.map((t) => String(t.codigo));
   const [pendingCodes, requests] = codigos.length ? await Promise.all([
@@ -82,6 +81,7 @@ async function runMilvusTicketSync() {
     console.error('[milvus-auto] Falha ao processar a fila automática:', error.message);
   }
 
+  await db.updateMilvusCompletionFlags(completionFlags);
   await db.advanceMilvusConsulta(categoria, pagina, lista.consulta?.ultima_pagina || 1);
   return {
     encontrados: lista.length,

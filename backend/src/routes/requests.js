@@ -233,7 +233,7 @@ router.get('/available-for-scheduling', requireRole('tecnico', 'analista', 'gest
   try {
     const [requests, companies] = await Promise.all([db.getRequests(), db.getCompanies()]);
     const companyById = new Map(companies.map((company) => [company.id, company]));
-    const available = requests.filter((request) => request.milvus_codigo && !request.milvus_finalizado
+    const available = requests.filter((request) => request.milvus_codigo && request.milvus_status_confirmado && !request.milvus_finalizado
       && !request.hora_checkin && !request.hora_checkout && !request.concluded_at
       && ['Aberta', 'Agendada'].includes(request.status)
       && (req.user.role !== 'tecnico'

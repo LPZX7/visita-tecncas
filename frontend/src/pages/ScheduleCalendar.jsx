@@ -190,7 +190,6 @@ export default function ScheduleCalendar() {
   const [bookingAddress, setBookingAddress] = useState('');
   const [bookingOpen, setBookingOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [syncingTickets, setSyncingTickets] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -254,22 +253,18 @@ export default function ScheduleCalendar() {
     }
   }
 
-  useEffect(() => { load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, []);
-
-  async function syncTicketsFromMilvus() {
-    setSyncingTickets(true);
-    setError('');
-    setSuccess('');
-    try {
-      const { data } = await api.post('/milvus-import/sync');
-      await load();
-      setSuccess(`Milvus consultado: ${data.novos || 0} chamado(s) novo(s), ${data.importados_automaticamente || 0} pronto(s) para agendar e ${data.aguardando_revisao || 0} aguardando revisão.`);
-    } catch (err) {
-      setError(err.response?.data?.error || 'Não foi possível buscar chamados no Milvus.');
-    } finally {
-      setSyncingTickets(false);
-    }
-  }
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => {
+      Promise.all([api.get('/requests'), api.get('/requests/available-for-scheduling')])
+        .then(([all, available]) => {
+          setRequests(all.data);
+          setAvailableRequests(available.data);
+        }).catch(() => {});
+    }, 30000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const selectedTechnician = technicians.find((entry) => entry.id === selectedTechnicianId);
   const visitTechnicianName = (visit) => {
@@ -695,9 +690,6 @@ export default function ScheduleCalendar() {
             ? 'Escolha um técnico e agende um chamado diretamente em um dia livre.'
             : 'Veja seus chamados e agende visitas para empresas, mesmo quando ainda não estão cadastradas.'}</p>
           {canManage && <div className="row-actions">
-            <button type="button" className="btn btn-outline btn-sm" onClick={syncTicketsFromMilvus} disabled={syncingTickets}>
-              {syncingTickets ? 'Buscando chamados…' : 'Buscar chamados do Milvus'}
-            </button>
             <Link className="btn btn-outline btn-sm" to="/milvus-import">Revisar chamados pendentes</Link>
             <Link className="btn btn-outline btn-sm" to="/integracao-milvus">Painel da integração</Link>
           </div>}

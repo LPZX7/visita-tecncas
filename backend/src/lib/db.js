@@ -181,6 +181,7 @@ const SCHEMA_SQL = `
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_id TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_finalizado BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_status_verificado_em TEXT;
+  ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_status_confirmado BOOLEAN NOT NULL DEFAULT FALSE;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS milvus_conclusao_enviada_em TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS aprovacao_cliente TEXT;
   ALTER TABLE requests ADD COLUMN IF NOT EXISTS data_aprovacao_cliente TEXT;
@@ -1278,7 +1279,7 @@ async function updateRequestForTechnicianBooking(id, patch, technicianId) {
 async function updateMilvusCompletionFlags(tickets) {
   if (!tickets.length) return;
   await pool.query(
-    `UPDATE requests r SET milvus_finalizado = t.finalizado,
+    `UPDATE requests r SET milvus_finalizado = t.finalizado, milvus_status_confirmado = TRUE,
        milvus_status_verificado_em = $2,
        status = CASE WHEN t.finalizado AND r.status IN ('Aberta', 'Agendada', 'Em Atendimento')
                      THEN 'Concluída' ELSE r.status END,
@@ -1308,7 +1309,7 @@ async function getNextMilvusRequestToVerify() {
 }
 
 async function markMilvusRequestChecked(id) {
-  await pool.query('UPDATE requests SET milvus_status_verificado_em = $2 WHERE id = $1', [id, now()]);
+  await pool.query('UPDATE requests SET milvus_status_verificado_em = $2, milvus_status_confirmado = FALSE WHERE id = $1', [id, now()]);
 }
 
 async function deleteRequest(id) {

@@ -971,6 +971,9 @@ export default function Requests() {
                             <strong>Chamado no Milvus</strong>
                             <p>{req.milvus_codigo ? `#${req.milvus_codigo}` : 'Ainda não vinculado'}</p>
                             {req.milvus_finalizado && <p className="detail-muted">Visita concluída no Milvus</p>}
+                            {req.milvus_codigo && !req.milvus_status_confirmado && !req.milvus_finalizado && (
+                              <p className="detail-muted">Aguardando confirmação da situação no Milvus.</p>
+                            )}
                             {req.milvus_codigo && (isGestor || user?.role === 'analista') && (
                               <button type="button" className="btn btn-outline btn-sm" disabled={Boolean(verifyingMilvus)} onClick={async () => {
                                 setVerifyingMilvus(req.id); setError(''); setSuccess('');
