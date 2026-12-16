@@ -6,6 +6,7 @@ const { sendMail, actionEmailHtml } = require('../lib/mailer');
 const { generateVisitReportPdf } = require('../lib/visitReportPdf');
 const { generateTermoConclusaoPdf } = require('../lib/termoConclusaoPdf');
 const { scopeRequestsForClient, isEquipmentAllowedForClient } = require('../lib/scoping');
+const { isRequestAvailableForScheduling } = require('../lib/schedulingRequests');
 const { ensureRequestInMilvus, syncRequestAssigneeToMilvus, syncRequestScheduleToMilvus, syncRequestScheduleRemovalToMilvus, syncRequestCompletionToMilvus, syncRequestDisapprovalToMilvus } = require('../lib/milvusSync');
 const { buildAutomaticServiceReport, buildCompletionEmail, buildCompletionSummary } = require('../lib/visitCompletion');
 const { isValidEmail, resolveContactEmail } = require('../lib/contact');
@@ -233,17 +234,12 @@ router.get('/available-for-scheduling', requireRole('tecnico', 'analista', 'gest
   try {
     const [requests, companies] = await Promise.all([db.getRequests(), db.getCompanies()]);
     const companyById = new Map(companies.map((company) => [company.id, company]));
-    const available = requests.filter((request) => request.milvus_codigo && request.milvus_status_confirmado && !request.milvus_finalizado
-      && !request.hora_checkin && !request.hora_checkout && !request.concluded_at
-      && ['Aberta', 'Agendada'].includes(request.status)
-      && (req.user.role !== 'tecnico'
-        || request.assigned_technician === req.user.sub
-        || (request.status === 'Aberta' && !request.assigned_technician)));
+    const available = requests.filter((request) => isRequestAvailableForScheduling(request, req.user));
     // A seleção precisa somente dos dados da visita e da empresa.
     res.json(available.map(({ id, numero, empresa_id, unidade_id, descricao, endereco, status,
-      milvus_codigo, agendado_para, agendado_ate, dias_visita }) => ({
+      milvus_codigo, milvus_status_confirmado, agendado_para, agendado_ate, dias_visita }) => ({
       id, numero, empresa_id, unidade_id, descricao, endereco, status,
-      milvus_codigo, agendado_para, agendado_ate, dias_visita,
+      milvus_codigo, milvus_status_confirmado, agendado_para, agendado_ate, dias_visita,
       empresa_nome: companyById.get(empresa_id)?.nome_fantasia || companyById.get(empresa_id)?.razao_social || '',
       empresa_endereco: companyById.get(empresa_id)?.endereco || ''
     })));

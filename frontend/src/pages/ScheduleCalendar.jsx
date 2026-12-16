@@ -1018,7 +1018,7 @@ export default function ScheduleCalendar() {
                     <option value="">Selecione um chamado em aberto</option>
                     {bookableRequests.map((request) => (
                       <option key={request.id} value={request.id}>
-                        #{request.milvus_codigo || request.numero} · {request.empresa_nome || companyDisplayName(companies.find((company) => company.id === request.empresa_id))} · {request.descricao} {request.status === 'Agendada' ? '(reagendar)' : ''}
+                        #{request.milvus_codigo || request.numero} · {request.empresa_nome || companyDisplayName(companies.find((company) => company.id === request.empresa_id))} · {request.descricao} {request.status === 'Agendada' ? '(reagendar)' : ''} {request.milvus_status_confirmado === false ? '(verificando no Milvus)' : ''}
                       </option>
                     ))}
                   </select>
