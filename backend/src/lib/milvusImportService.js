@@ -194,9 +194,11 @@ async function importMilvusPendingTicket({ pendente, mapping, actorUser = null, 
   }
 }
 
-async function autoImportMilvusPendentes() {
+async function autoImportMilvusPendentes({ onlyCodes = null } = {}) {
   await db.releaseStaleMilvusClaims();
-  const pendentes = await db.getMilvusPendentes('pendente');
+  const selectedCodes = onlyCodes ? new Set(onlyCodes.map(String)) : null;
+  const pendentes = (await db.getMilvusPendentes('pendente'))
+    .filter((ticket) => !selectedCodes || selectedCodes.has(String(ticket.milvus_codigo)));
   if (!pendentes.length) return { importados: 0, aguardando_revisao: 0, request_ids: [] };
   const [companies, units, equipments, parts, users] = await Promise.all([
     db.getCompanies(),
