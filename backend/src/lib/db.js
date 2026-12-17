@@ -649,16 +649,13 @@ async function getTeamTechnicianAvailability(fromDate) {
 async function getTvAgendaUnavailableTechnicians(fromDate, toDate) {
   const { rows } = await pool.query(
     `SELECT COALESCE(NULLIF(users.milvus_nome, ''), users.nome) AS technician_name,
-            calendar_dates.day::date::text AS date
-     FROM generate_series($1::date, $2::date, interval '1 day') AS calendar_dates(day)
-     CROSS JOIN users
-     LEFT JOIN technician_availability AS availability
-       ON availability.technician_id = users.id
-      AND availability.available_on = calendar_dates.day::date
+            unavailability.unavailable_on::text AS date
+     FROM technician_unavailability AS unavailability
+     INNER JOIN users ON users.id = unavailability.technician_id
      WHERE users.role = 'tecnico'
        AND users.ativo = 1
-       AND availability.technician_id IS NULL
-     ORDER BY calendar_dates.day, users.nome`,
+       AND unavailability.unavailable_on BETWEEN $1::date AND $2::date
+     ORDER BY unavailability.unavailable_on, users.nome`,
     [fromDate, toDate]
   );
   return rows;

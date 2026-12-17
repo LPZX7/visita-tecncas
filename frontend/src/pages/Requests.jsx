@@ -112,7 +112,7 @@ export default function Requests() {
   const [units, setUnits] = useState([]);
   const [equipments, setEquipments] = useState([]);
   const [technicians, setTechnicians] = useState([]);
-  const [technicianAvailability, setTechnicianAvailability] = useState([]);
+  const [technicianUnavailability, setTechnicianUnavailability] = useState([]);
   const [analysts, setAnalysts] = useState([]);
   const [budgets, setBudgets] = useState([]);
   const [parts, setParts] = useState([]);
@@ -172,12 +172,12 @@ export default function Requests() {
         setTechnicians(res.data.filter((u) => u.role === 'tecnico'));
         setAnalysts(res.data.filter((u) => u.role === 'analista'));
       }).catch(() => {});
-      api.get('/technician-availability/team').then((res) => setTechnicianAvailability(res.data)).catch(() => {});
+      api.get('/technician-availability/team').then((res) => setTechnicianUnavailability(res.data)).catch(() => {});
     }
     api.get('/budgets').then((res) => setBudgets(res.data)).catch(() => {});
     if (isTech) {
       api.get('/parts').then((res) => setParts(res.data)).catch(() => {});
-      api.get('/technician-availability').then((res) => setTechnicianAvailability(res.data)).catch(() => {});
+      api.get('/technician-availability').then((res) => setTechnicianUnavailability(res.data)).catch(() => {});
     }
     checkLiberacao();
   };
@@ -601,17 +601,15 @@ export default function Requests() {
     }
   };
 
-  const rescheduleAvailability = technicianAvailability.find((entry) => (
+  const rescheduleUnavailability = technicianUnavailability.find((entry) => (
     String(entry.date).slice(0, 10) === rescheduleDay
     && (!entry.technician_id || entry.technician_id === user?.id)
   ));
-  const rescheduleUnavailable = rescheduleDay >= todayInSaoPaulo() && !rescheduleAvailability;
+  const rescheduleUnavailable = rescheduleDay >= todayInSaoPaulo() && Boolean(rescheduleUnavailability);
   const proposedReschedule = combineSchedule(rescheduleDay, rescheduleTime);
   const sameReschedule = proposedReschedule === rescheduleRequest?.agendado_para;
-  const rescheduleTimeFitsAvailability = Boolean(rescheduleDay < todayInSaoPaulo()
-    || (rescheduleAvailability && rescheduleTime
-      && rescheduleTime >= String(rescheduleAvailability.available_from || '07:00').slice(0, 5)
-      && (!rescheduleAvailability.available_until || rescheduleTime < String(rescheduleAvailability.available_until).slice(0, 5))));
+  const rescheduleTimeFitsAvailability = Boolean(rescheduleDay
+    && (rescheduleDay < todayInSaoPaulo() || !rescheduleUnavailability));
   const checkoutWorkDays = scheduledWorkDays(checkoutRequest);
   const filteredRequests = requests.filter((request) => {
     const query = requestSearch.trim().toLocaleLowerCase('pt-BR');
@@ -765,14 +763,12 @@ export default function Requests() {
             const visitReleased = req.aprovacao_cliente === 'aprovado' || isVisitReleasedForExecution(req);
             const showPastVisitCompletionOption = isGestor && scheduleIsPast
               && !['Concluída', 'Cancelada'].includes(req.status);
-            const selectedTechnicianAvailability = technicianAvailability.find((entry) => (
+            const selectedTechnicianUnavailability = technicianUnavailability.find((entry) => (
               entry.technician_id === draft.assigned_technician
               && String(entry.date).slice(0, 10) === scheduleDay
             ));
-            const selectedTechnicianUnavailable = !scheduleIsPast && !selectedTechnicianAvailability;
-            const scheduleTimeFitsAvailability = Boolean(scheduleIsPast || (selectedTechnicianAvailability && scheduleTime
-              && scheduleTime >= String(selectedTechnicianAvailability.available_from || '07:00').slice(0, 5)
-              && (!selectedTechnicianAvailability.available_until || scheduleTime < String(selectedTechnicianAvailability.available_until).slice(0, 5))));
+            const selectedTechnicianUnavailable = !scheduleIsPast && Boolean(selectedTechnicianUnavailability);
+            const scheduleTimeFitsAvailability = Boolean(scheduleIsPast || !selectedTechnicianUnavailable);
             return (
               <Fragment key={req.id}>
                 <tr id={`request-${req.id}`} className={highlightedRequestId === req.id ? 'request-row--highlighted' : ''}>
@@ -850,12 +846,12 @@ export default function Requests() {
                             {scheduleIsPast
                               ? 'Esse horário já passou. A visita pode ficar agendada como atrasada; marque abaixo se ela já foi realizada.'
                               : selectedTechnicianUnavailable
-                              ? 'O técnico ainda não marcou esse dia como disponível.'
+                              ? 'O técnico marcou indisponibilidade neste dia.'
                               : !scheduleTime
-                                ? `Técnico disponível${selectedTechnicianAvailability?.available_from ? ` a partir das ${selectedTechnicianAvailability.available_from}` : ''}${selectedTechnicianAvailability?.available_until && selectedTechnicianAvailability.available_until !== '23:59' ? ` até ${selectedTechnicianAvailability.available_until}` : ', durante todo o dia'}. Informe o horário da visita.`
+                                ? 'Dia livre para agendamento. Informe o horário da visita.'
                                 : scheduleTimeFitsAvailability
-                                  ? 'Dia e horário dentro da disponibilidade marcada pelo técnico.'
-                                  : `Horário fora da disponibilidade marcada${selectedTechnicianAvailability?.available_until ? ` (${selectedTechnicianAvailability.available_from || '07:00'}–${selectedTechnicianAvailability.available_until})` : ''}.`}
+                                  ? 'Dia livre para agendamento.'
+                                  : 'O técnico marcou indisponibilidade neste dia.'}
                           </span>
                         )}
                         {showPastVisitCompletionOption && (
@@ -1337,12 +1333,10 @@ export default function Requests() {
               {rescheduleDay && (
                 <span className={`request-availability-note ${rescheduleUnavailable ? 'is-unset' : 'is-available'}`}>
                   {rescheduleUnavailable
-                    ? 'Você ainda não marcou esse dia como disponível no calendário.'
+                    ? 'Você marcou este dia como indisponível no calendário.'
                     : rescheduleDay < todayInSaoPaulo()
                       ? 'Data passada: a visita ficará agendada como atrasada até ser realizada.'
-                      : rescheduleTimeFitsAvailability
-                        ? `Disponível${rescheduleAvailability?.available_from ? ` a partir das ${rescheduleAvailability.available_from}` : ''}${rescheduleAvailability?.available_until && rescheduleAvailability.available_until !== '23:59' ? ` até ${rescheduleAvailability.available_until}` : ', durante todo o dia'}.`
-                        : `Esse horário está fora do que você marcou${rescheduleAvailability?.available_until ? ` (${rescheduleAvailability.available_from || '07:00'}–${rescheduleAvailability.available_until})` : ''}.`}
+                      : 'Dia livre para agendamento.'}
                 </span>
               )}
               {sameReschedule && <span className="request-availability-note is-unset">Escolha uma data ou horário diferente do agendamento atual.</span>}

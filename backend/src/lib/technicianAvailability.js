@@ -9,28 +9,15 @@ function currentDateTimeInSaoPaulo() {
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
 }
 
-function availabilityErrorForSlot(availability, day) {
-  if (!availability) return `O técnico ainda não marcou disponibilidade para ${day.date}.`;
-  const start = String(day.start || '').slice(0, 5);
-  const end = String(day.end || '').slice(0, 5);
-  const availableFrom = String(availability.available_from || '07:00').slice(0, 5);
-  const availableUntil = String(availability.available_until || '').slice(0, 5);
-  if (start < availableFrom || (availableUntil && (start >= availableUntil || (end && end > availableUntil)))) {
-    return `O horário de ${day.date} está fora da disponibilidade do técnico${availableUntil ? ` (${availableFrom}–${availableUntil})` : `, a partir das ${availableFrom}`}.`;
-  }
-  return null;
-}
-
 async function validateTechnicianAvailabilityForDays(technicianId, days) {
   const now = currentDateTimeInSaoPaulo();
   for (const day of days || []) {
     const start = String(day.start || '').slice(0, 5);
     if (!start || `${day.date}T${start}` < now) continue;
-    const availability = await db.getTechnicianAvailabilityForDate(technicianId, day.date);
-    const error = availabilityErrorForSlot(availability, day);
-    if (error) return error;
+    const unavailability = await db.getTechnicianUnavailabilityForDate(technicianId, day.date);
+    if (unavailability) return `O técnico marcou indisponibilidade para ${day.date}. Escolha outra data.`;
   }
   return null;
 }
 
-module.exports = { availabilityErrorForSlot, validateTechnicianAvailabilityForDays };
+module.exports = { validateTechnicianAvailabilityForDays };
