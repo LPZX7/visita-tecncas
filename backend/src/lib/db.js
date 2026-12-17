@@ -646,6 +646,24 @@ async function getTeamTechnicianAvailability(fromDate) {
   return rows;
 }
 
+async function getTvAgendaUnavailableTechnicians(fromDate, toDate) {
+  const { rows } = await pool.query(
+    `SELECT COALESCE(NULLIF(users.milvus_nome, ''), users.nome) AS technician_name,
+            calendar_dates.day::date::text AS date
+     FROM generate_series($1::date, $2::date, interval '1 day') AS calendar_dates(day)
+     CROSS JOIN users
+     LEFT JOIN technician_availability AS availability
+       ON availability.technician_id = users.id
+      AND availability.available_on = calendar_dates.day::date
+     WHERE users.role = 'tecnico'
+       AND users.ativo = 1
+       AND availability.technician_id IS NULL
+     ORDER BY calendar_dates.day, users.nome`,
+    [fromDate, toDate]
+  );
+  return rows;
+}
+
 async function setTechnicianAvailability(technicianId, date, availableFrom, availableUntil) {
   const updatedAt = now();
   const { rows } = await pool.query(
@@ -1801,6 +1819,7 @@ module.exports = {
   getTechnicianAvailability,
   getTechnicianAvailabilityForDate,
   getTeamTechnicianAvailability,
+  getTvAgendaUnavailableTechnicians,
   setTechnicianAvailability,
   deleteTechnicianAvailability,
   getTechnicianUnavailability,

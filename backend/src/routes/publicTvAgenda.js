@@ -61,12 +61,23 @@ router.get('/', async (req, res, next) => {
   }
 
   try {
-    const visitas = await db.getTvAgendaVisits(`${fromDate}T00:00`, `${addDays(toDate, 1)}T00:00`);
+    const [visitas, tecnicosIndisponiveis] = await Promise.all([
+      db.getTvAgendaVisits(`${fromDate}T00:00`, `${addDays(toDate, 1)}T00:00`),
+      db.getTvAgendaUnavailableTechnicians(fromDate, toDate)
+    ]);
     const visitasPublicas = visitas.map((visita) => ({
       ...visita,
       technician_avatar: safePublicAvatar(visita.technician_avatar)
     }));
-    res.json({ visitas: visitasPublicas, atualizado_em: new Date().toISOString() });
+    const indisponibilidadesPublicas = tecnicosIndisponiveis.map(({ technician_name, date }) => ({
+      technician_name,
+      date
+    }));
+    res.json({
+      visitas: visitasPublicas,
+      tecnicos_indisponiveis: indisponibilidadesPublicas,
+      atualizado_em: new Date().toISOString()
+    });
   } catch (err) {
     next(err);
   }

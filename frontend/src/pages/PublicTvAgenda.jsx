@@ -82,6 +82,7 @@ export default function PublicTvAgenda() {
     return { year, month: month - 1 };
   });
   const [visits, setVisits] = useState([]);
+  const [unavailableTechnicians, setUnavailableTechnicians] = useState([]);
   const [upcomingVisits, setUpcomingVisits] = useState([]);
   const [selectedVisit, setSelectedVisit] = useState(null);
   const [selectedDay, setSelectedDay] = useState('');
@@ -103,6 +104,14 @@ export default function PublicTvAgenda() {
     }
     return grouped;
   }, [days, visits]);
+  const unavailableByDay = useMemo(() => {
+    const grouped = Object.fromEntries(days.map((day) => [day.key, []]));
+    for (const technician of unavailableTechnicians) {
+      const date = String(technician.date || '').slice(0, 10);
+      if (date >= today && grouped[date]) grouped[date].push(technician);
+    }
+    return grouped;
+  }, [days, today, unavailableTechnicians]);
   const sortedVisits = useMemo(
     () => upcomingVisits.filter((visit) => visit.status === 'Agendada'
       && String(visit.agendado_para || '').slice(0, 16) >= `${today}T${clock}`)
@@ -117,8 +126,8 @@ export default function PublicTvAgenda() {
       const cell = grid.querySelector('.tv-calendar__day');
       if (!cell) return;
       const height = cell.getBoundingClientRect().height;
-      // Reserve room for the date and the button that opens the full day.
-      setPreviewCount(Math.max(1, Math.min(3, Math.floor((height - 64) / 28))));
+      // Reserve room for the date, the unavailability notice and the day details button.
+      setPreviewCount(Math.max(1, Math.min(3, Math.floor((height - 82) / 28))));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -176,6 +185,7 @@ export default function PublicTvAgenda() {
         const upcomingData = await upcomingResponse.json();
         if (active) {
           setVisits(Array.isArray(data.visitas) ? data.visitas : []);
+          setUnavailableTechnicians(Array.isArray(data.tecnicos_indisponiveis) ? data.tecnicos_indisponiveis : []);
           setUpcomingVisits(Array.isArray(upcomingData.visitas) ? upcomingData.visitas : []);
           setUpdatedAt(data.atualizado_em || new Date().toISOString());
           setError('');
@@ -253,6 +263,7 @@ export default function PublicTvAgenda() {
           <div className="tv-agenda__legend" aria-label="Legenda de status">
             <span className="tv-agenda__legend-item is-scheduled">Programada</span>
             <span className="tv-agenda__legend-item is-completed">Realizada</span>
+            <span className="tv-agenda__legend-item is-unavailable">Indisponível</span>
           </div>
           <small>{refreshing ? 'Atualizando…' : `Atualizado às ${updatedAtLabel(updatedAt)}`}</small>
         </section>
@@ -283,6 +294,7 @@ export default function PublicTvAgenda() {
             <div ref={calendarGrid} className={`tv-calendar__grid ${days.length === 42 ? 'has-six-weeks' : ''}`}>
               {days.map((day) => {
                 const dayVisits = visitsByDay[day.key] || [];
+                const dayUnavailable = unavailableByDay[day.key] || [];
                 return (
                   <section className={`tv-calendar__day ${day.inMonth ? '' : 'is-outside'} ${day.isToday ? 'is-today' : ''}`} key={day.key}>
                     <header className="tv-calendar__date">
@@ -290,6 +302,19 @@ export default function PublicTvAgenda() {
                       {day.isToday && <small>HOJE</small>}
                     </header>
                     <div className="tv-calendar__events">
+                      {dayUnavailable.length > 0 && (
+                        <button
+                          className="tv-calendar__unavailable"
+                          type="button"
+                          onClick={() => setSelectedDay(day.key)}
+                          aria-label={`${dayUnavailable.length} técnico${dayUnavailable.length === 1 ? '' : 's'} indisponível${dayUnavailable.length === 1 ? '' : 'is'} em ${longDateLabel(day.key)}. Ver nomes`}
+                          title={dayUnavailable.map(({ technician_name }) => technician_name).join(', ')}
+                        >
+                          <span aria-hidden="true">●</span>
+                          <strong>Indisponível · {dayUnavailable[0].technician_name}</strong>
+                          {dayUnavailable.length > 1 && <small>+{dayUnavailable.length - 1}</small>}
+                        </button>
+                      )}
                       {dayVisits.slice(0, previewCount).map((visit) => (
                         <button
                           className={`tv-calendar__event ${visit.status === 'Concluída' ? 'is-completed' : ''}`}
@@ -363,8 +388,20 @@ export default function PublicTvAgenda() {
         <div className="tv-visit-modal" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelectedDay('')}>
           <section className="tv-visit-modal__card" role="dialog" aria-modal="true" aria-labelledby="tv-day-title">
             <button className="tv-visit-modal__close" type="button" onClick={() => setSelectedDay('')} aria-label="Fechar dia">×</button>
-            <h2 id="tv-day-title">Visitas do dia</h2>
+            <h2 id="tv-day-title">Agenda do dia</h2>
             <p>{longDateLabel(selectedDay)}</p>
+            {(unavailableByDay[selectedDay] || []).length > 0 && (
+              <section className="tv-day-unavailable" aria-label="Técnicos indisponíveis">
+                <h3>Técnicos indisponíveis</h3>
+                <div>
+                  {(unavailableByDay[selectedDay] || []).map((technician, index) => (
+                    <span className="tv-day-unavailable__person" key={`${technician.technician_name}-${index}`}>
+                      <span aria-hidden="true">●</span>{technician.technician_name}
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="tv-day-visits">
               {(visitsByDay[selectedDay] || []).map((visit) => (
                 <button type="button" className={`tv-day-visits__item ${visit.status === 'Concluída' ? 'is-completed' : ''}`} key={`${visit.manual_id || visit.milvus_codigo}-${visit.agendado_para}`} onClick={() => { setSelectedDay(''); setSelectedVisit(visit); }}>
@@ -373,6 +410,9 @@ export default function PublicTvAgenda() {
                   <span className="tv-day-visits__status">{visit.status === 'Concluída' ? 'Realizada' : 'Programada'}</span>
                 </button>
               ))}
+              {(visitsByDay[selectedDay] || []).length === 0 && (unavailableByDay[selectedDay] || []).length === 0 && (
+                <p className="tv-day-visits__empty">Nenhuma visita ou indisponibilidade cadastrada neste dia.</p>
+              )}
             </div>
           </section>
         </div>
