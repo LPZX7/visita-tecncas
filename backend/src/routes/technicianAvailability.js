@@ -114,6 +114,34 @@ router.get('/', requireRole('tecnico'), async (req, res, next) => {
   }
 });
 
+router.put('/team/:technicianId/:date', requireRole('gestor', 'analista'), async (req, res, next) => {
+  try {
+    if (!validateFutureDate(req.params.date, res)) return;
+    const technician = await findActiveTechnician(req.params.technicianId, res);
+    if (!technician) return;
+    const bookings = await db.getTechnicianBookingsForDate(technician.id, req.params.date);
+    if (bookings.length) {
+      return res.status(409).json({ error: 'Este dia tem visitas agendadas. Remarque as visitas antes de bloquear a data.' });
+    }
+    await db.deleteTechnicianAvailability(technician.id, req.params.date);
+    res.json(await db.setTechnicianUnavailable(technician.id, req.params.date));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/team/:technicianId/:date', requireRole('gestor', 'analista'), async (req, res, next) => {
+  try {
+    if (!validateFutureDate(req.params.date, res)) return;
+    const technician = await findActiveTechnician(req.params.technicianId, res);
+    if (!technician) return;
+    await db.deleteTechnicianUnavailable(technician.id, req.params.date);
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.put('/:date', requireRole('tecnico'), async (req, res, next) => {
   try {
     if (!validateFutureDate(req.params.date, res)) return;

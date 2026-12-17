@@ -133,6 +133,11 @@
 .availability-editor__save.is-unavailable { background: #b42332; }
 .availability-editor__save.is-unavailable:hover:not(:disabled) { background: #901b27; }
 .availability-editor__save:disabled { color: #98a6b8; background: #e5eaf0; cursor: not-allowed; }
+.availability-editor__action { width: 100%; margin-top: 16px; padding: 11px 12px; border: 0; border-radius: 10px; color: #fff; background: #b42332; font: inherit; font-size: .74rem; font-weight: 800; cursor: pointer; transition: background .15s ease, transform .15s ease; }
+.availability-editor__action:hover:not(:disabled) { transform: translateY(-1px); background: #901b27; }
+.availability-editor__action.is-marked { background: #18764b; }
+.availability-editor__action.is-marked:hover:not(:disabled) { background: #125e3b; }
+.availability-editor__action:disabled { color: #98a6b8; background: #e5eaf0; cursor: not-allowed; }
 .availability-editor__hint { min-height: 16px; margin: 8px 0 0; color: #8492a3; font-size: .62rem; line-height: 1.4; }
 .availability-editor__empty { display: grid; align-content: center; justify-items: center; flex: 1; gap: 8px; text-align: center; }
 .availability-editor__empty > span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; color: #3469ab; background: #e9f1fc; font-size: 1.1rem; }

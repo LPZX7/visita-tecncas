@@ -45,7 +45,6 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     return { year: date.getFullYear(), month: date.getMonth() };
   });
   const [selectedDate, setSelectedDate] = useState('');
-  const [draftUnavailable, setDraftUnavailable] = useState(false);
   const [teamLoading, setTeamLoading] = useState(teamMode);
   const [calendarLoading, setCalendarLoading] = useState(!teamMode);
   const [saving, setSaving] = useState(false);
@@ -105,11 +104,9 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     .filter((key) => key.startsWith(`${cursor.year}-${String(cursor.month + 1).padStart(2, '0')}-`)).length;
   const selectedUnavailability = selectedDate ? unavailabilityDates[selectedDate] : null;
   const isDateUnavailable = Boolean(selectedUnavailability);
-  const hasChanges = Boolean(selectedDate && draftUnavailable !== isDateUnavailable);
 
   function selectDate(value) {
     setSelectedDate(value);
-    setDraftUnavailable(Boolean(unavailabilityDates[value]));
     setError('');
     setNotice('');
   }
@@ -131,18 +128,22 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     });
   }
 
-  async function saveUnavailabilityDate() {
-    if (!selectedDate || !hasChanges || teamMode) return;
+  async function toggleUnavailability() {
+    if (!selectedDate || (teamMode && !selectedTechnicianId) || saving) return;
+    const nextUnavailable = !isDateUnavailable;
+    const selfRoute = `/technician-availability/${selectedDate}`;
+    const teamRoute = `/technician-availability/team/${encodeURIComponent(selectedTechnicianId)}/${selectedDate}`;
+    const route = teamMode ? teamRoute : selfRoute;
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      if (draftUnavailable) {
-        const { data: savedUnavailability } = await api.put(`/technician-availability/${selectedDate}`);
+      if (nextUnavailable) {
+        const { data: savedUnavailability } = await api.put(route);
         setUnavailabilityDates((current) => ({ ...current, [selectedDate]: savedUnavailability }));
         setNotice(`Indisponibilidade salva para ${formatLongDate(selectedDate)}.`);
       } else {
-        await api.delete(`/technician-availability/${selectedDate}`);
+        await api.delete(route);
         setUnavailabilityDates((current) => {
           const next = { ...current };
           delete next[selectedDate];
@@ -254,47 +255,31 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
               <>
                 <span className="availability-editor__eyebrow">DIA SELECIONADO</span>
                 <h4>{formatLongDate(selectedDate)}</h4>
-                {teamMode ? (
-                  <p className="availability-editor__hint">
-                    {isDateUnavailable
-                      ? `${selectedTechnician?.nome || 'Este técnico'} marcou indisponibilidade para este dia.`
-                      : `${selectedTechnician?.nome || 'Este técnico'} está livre para receber agendamentos neste dia.`}
-                  </p>
-                ) : (
-                  <>
-                    <label className="availability-editor__toggle">
-                      <input
-                        type="checkbox"
-                        checked={draftUnavailable}
-                        onChange={(event) => { setDraftUnavailable(event.target.checked); setNotice(''); }}
-                      />
-                      <span className="availability-editor__switch" aria-hidden="true" />
-                      <span>Estarei indisponível neste dia</span>
-                    </label>
-                    <button
-                      type="button"
-                      className={`availability-editor__save ${draftUnavailable ? 'is-unavailable' : ''}`}
-                      onClick={saveUnavailabilityDate}
-                      disabled={!hasChanges || saving}
-                    >
-                      {saving ? 'Salvando…' : draftUnavailable ? 'Salvar indisponibilidade' : 'Liberar este dia'}
-                    </button>
-                    <p className="availability-editor__hint">
-                      {isDateUnavailable && !hasChanges
-                        ? 'Este dia está bloqueado para novos agendamentos.'
-                        : !isDateUnavailable && !hasChanges
-                          ? 'Este dia está livre. Marque o bloqueio se não puder atender.'
-                          : 'Salve a alteração para atualizar sua agenda.'}
-                    </p>
-                  </>
-                )}
+                <p className="availability-editor__hint">
+                  {isDateUnavailable
+                    ? `${teamMode ? `${selectedTechnician?.nome || 'Este técnico'} marcou` : 'Você marcou'} indisponibilidade para este dia.`
+                    : `${teamMode ? `${selectedTechnician?.nome || 'Este técnico'} está` : 'Você está'} livre para receber agendamentos neste dia.`}
+                </p>
+                <button
+                  type="button"
+                  className={`availability-editor__action ${isDateUnavailable ? 'is-marked' : ''}`}
+                  onClick={toggleUnavailability}
+                  disabled={saving || (selectedDate < today)}
+                >
+                  {saving ? 'Salvando…' : isDateUnavailable ? 'Remover indisponibilidade' : 'Marcar como indisponível'}
+                </button>
+                <p className="availability-editor__hint">
+                  {isDateUnavailable
+                    ? 'Esse dia está bloqueado para novos agendamentos.'
+                    : 'Os dias sem bloqueio ficam livres para agendamento.'}
+                </p>
               </>
             ) : (
               <div className="availability-editor__empty">
                 <span aria-hidden="true">↖</span>
                 <strong>Selecione um dia no calendário</strong>
                 <p>{teamMode
-                  ? `Veja se ${selectedTechnician?.nome || 'o técnico'} liberou a data para visitas.`
+                  ? `Consulte ou marque a indisponibilidade de ${selectedTechnician?.nome || 'um técnico'}.`
                   : 'Marque no calendário somente os dias em que não poderá atender.'}</p>
               </div>
             )}
