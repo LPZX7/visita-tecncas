@@ -13,6 +13,7 @@ const { isValidEmail, resolveContactEmail } = require('../lib/contact');
 const { canManagerCompleteStartedVisit, validateVisitExecution } = require('../lib/visitWorkflow');
 const { buildTechnicalPlan } = require('../lib/technicalPlan');
 const { normalizeScheduleDays, scheduleDayDateTime, scheduleDayEndDateTime, scheduleDaysEqual } = require('../lib/scheduleDays');
+const { validateTechnicianAvailabilityForDays } = require('../lib/technicianAvailability');
 
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5183';
 const TERMO_VERSAO = '1.0';
@@ -834,12 +835,8 @@ async function updateRequestRoute(req, res, next) {
         );
         if (normalizedSchedule.error) return res.status(400).json({ error: normalizedSchedule.error });
         for (const day of normalizedSchedule.days) {
-          if (scheduleDayDateTime(day) >= currentDateTimeInSaoPaulo()) {
-            const unavailable = await db.getTechnicianUnavailabilityForDate(effectiveTechnicianId, day.date);
-            if (unavailable) {
-              return res.status(409).json({ error: `O técnico marcou ${day.date} como indisponível. Escolha outra data.` });
-            }
-          }
+          const availabilityError = await validateTechnicianAvailabilityForDays(effectiveTechnicianId, [day]);
+          if (availabilityError) return res.status(409).json({ error: availabilityError });
           const conflictingBooking = await db.getTechnicianBookingAt(
             effectiveTechnicianId,
             scheduleDayDateTime(day),

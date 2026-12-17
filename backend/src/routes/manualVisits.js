@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../lib/db');
 const { verifyToken, requireRole } = require('../lib/auth');
 const { normalizeScheduleDays, scheduleDayDateTime, scheduleDayEndDateTime, scheduleDaysEqual } = require('../lib/scheduleDays');
+const { validateTechnicianAvailabilityForDays } = require('../lib/technicianAvailability');
 
 const router = express.Router();
 router.use(verifyToken);
@@ -114,12 +115,8 @@ router.post('/', requireRole('tecnico'), async (req, res, next) => {
     }
 
     for (const day of schedule.days) {
-      if (scheduleDayDateTime(day) >= currentDateTimeInSaoPaulo()) {
-        const unavailable = await db.getTechnicianUnavailabilityForDate(technician.id, day.date);
-        if (unavailable) {
-          return res.status(409).json({ error: `Você marcou ${day.date} como indisponível. Remova o bloqueio antes de agendar.` });
-        }
-      }
+      const availabilityError = await validateTechnicianAvailabilityForDays(technician.id, [day]);
+      if (availabilityError) return res.status(409).json({ error: availabilityError });
       const conflictingBooking = await db.getTechnicianBookingAt(
         technician.id,
         scheduleDayDateTime(day),
@@ -260,12 +257,8 @@ router.patch('/:id', requireRole('tecnico', 'analista', 'gestor'), async (req, r
       || !scheduleDaysEqual(schedule.days, existing.dias_visita);
     if (scheduleChanged) {
       for (const day of schedule.days) {
-        if (scheduleDayDateTime(day) >= currentDateTimeInSaoPaulo()) {
-          const unavailable = await db.getTechnicianUnavailabilityForDate(existing.assigned_technician, day.date);
-          if (unavailable) {
-            return res.status(409).json({ error: `O técnico marcou ${day.date} como indisponível. Escolha outra data.` });
-          }
-        }
+        const availabilityError = await validateTechnicianAvailabilityForDays(existing.assigned_technician, [day]);
+        if (availabilityError) return res.status(409).json({ error: availabilityError });
         const conflictingBooking = await db.getTechnicianBookingAt(
           existing.assigned_technician,
           scheduleDayDateTime(day),

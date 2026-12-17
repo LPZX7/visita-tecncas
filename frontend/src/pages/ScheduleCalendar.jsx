@@ -167,7 +167,7 @@ export default function ScheduleCalendar() {
   const [manualCompanyOptions, setManualCompanyOptions] = useState([]);
   const [technicians, setTechnicians] = useState([]);
   const [technicianDirectory, setTechnicianDirectory] = useState([]);
-  const [unavailableDates, setUnavailableDates] = useState([]);
+  const [availabilityDates, setAvailabilityDates] = useState([]);
   const [selectedTechnicianId, setSelectedTechnicianId] = useState(technicianMode ? user?.id || '' : '');
   const [cursor, setCursor] = useState(() => {
     const date = new Date();
@@ -237,13 +237,13 @@ export default function ScheduleCalendar() {
         const activeTechnicians = usersResponse.data.filter((entry) => entry.role === 'tecnico' && entry.ativo);
         setTechnicians(activeTechnicians);
         setSelectedTechnicianId((current) => current || activeTechnicians[0]?.id || '');
-        const unavailableResponse = await api.get('/technician-availability/team');
-        setUnavailableDates(unavailableResponse.data);
+        const availabilityResponse = await api.get('/technician-availability/team');
+        setAvailabilityDates(availabilityResponse.data);
       } else if (technicianMode) {
         const [availabilityResponse, companyOptionsResponse] = await Promise.all([
           api.get('/technician-availability'), api.get('/manual-visits/companies')
         ]);
-        setUnavailableDates(availabilityResponse.data.map((entry) => ({ ...entry, technician_id: user.id })));
+        setAvailabilityDates(availabilityResponse.data.map((entry) => ({ ...entry, technician_id: user.id })));
         setManualCompanyOptions(companyOptionsResponse.data);
       }
     } catch (err) {
@@ -256,15 +256,23 @@ export default function ScheduleCalendar() {
   useEffect(() => {
     load();
     const timer = window.setInterval(() => {
-      Promise.all([api.get('/requests'), api.get('/requests/available-for-scheduling')])
-        .then(([all, available]) => {
+      const availabilityRequest = canManage
+        ? api.get('/technician-availability/team')
+        : technicianMode ? api.get('/technician-availability') : Promise.resolve(null);
+      Promise.all([api.get('/requests'), api.get('/requests/available-for-scheduling'), availabilityRequest])
+        .then(([all, available, availability]) => {
           setRequests(all.data);
           setAvailableRequests(available.data);
+          if (availability) {
+            setAvailabilityDates(canManage
+              ? availability.data
+              : availability.data.map((entry) => ({ ...entry, technician_id: user.id })));
+          }
         }).catch(() => {});
     }, 30000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [canManage, bookingOpen, selectedDate, bookingTime, bookingEndEnabled, bookingEndTime, editingVisit?.id, bookingRequestId]);
 
   const selectedTechnician = technicians.find((entry) => entry.id === selectedTechnicianId);
   const visitTechnicianName = (visit) => {
@@ -278,11 +286,16 @@ export default function ScheduleCalendar() {
   const cells = useMemo(() => makeCalendarCells(cursor.year, cursor.month), [cursor.year, cursor.month]);
   const today = todayKey();
   const currentTime = currentTimeInSaoPaulo();
-  const blockedDateSet = useMemo(() => new Set(
-    unavailableDates
+  const availableDateSet = useMemo(() => new Set(
+    availabilityDates
       .filter((entry) => entry.technician_id === selectedTechnicianId && String(entry.date).slice(0, 10) >= today)
       .map((entry) => String(entry.date).slice(0, 10))
-  ), [unavailableDates, selectedTechnicianId, today]);
+  ), [availabilityDates, selectedTechnicianId, today]);
+  const availabilityByDate = useMemo(() => new Map(
+    availabilityDates
+      .filter((entry) => entry.technician_id === selectedTechnicianId)
+      .map((entry) => [String(entry.date).slice(0, 10), entry])
+  ), [availabilityDates, selectedTechnicianId]);
   const technicianVisits = useMemo(() => [
     ...requests.filter((request) => (
       (request.status === 'Concluída'
@@ -312,7 +325,8 @@ export default function ScheduleCalendar() {
     return result;
   }, {}), [filteredVisits]);
   const dayVisits = visitsByDate[selectedDate] || [];
-  const selectedDateUnavailable = blockedDateSet.has(selectedDate);
+  const selectedDateAvailability = availabilityByDate.get(selectedDate);
+  const selectedDateUnavailable = selectedDate >= today && !selectedDateAvailability;
   const bookableRequests = [...availableRequests, ...requests.filter((request) => (
     request.status === 'Concluída' && editingVisit?.id === request.id
   ))].filter((request) => {
@@ -355,7 +369,14 @@ export default function ScheduleCalendar() {
     && proposedWorkDaysArePast
     && (user?.role === 'gestor'
       || (technicianMode && editingVisit.assigned_technician === user?.id));
-  const unavailableWorkDay = proposedWorkDays.find((day) => blockedDateSet.has(day.date) && day.date >= today);
+  const unavailableWorkDay = proposedWorkDays.find((day) => {
+    if (day.date < today || `${day.date}T${day.start}` < `${today}T${currentTime}`) return false;
+    const availability = availabilityByDate.get(day.date);
+    if (!availability) return true;
+    const from = String(availability.available_from || '07:00').slice(0, 5);
+    const until = String(availability.available_until || '').slice(0, 5);
+    return day.start < from || Boolean(until && (day.start >= until || (day.end && day.end > until)));
+  });
   const hasTimeConflict = !bookingVisitAlreadyDone && proposedWorkDays.some((day) => technicianVisits.some((visit) => (
     !(editingVisit?.id === visit.id)
     && !(bookingMode === 'request' && visit.id === bookingRequestId)
@@ -472,7 +493,11 @@ export default function ScheduleCalendar() {
       return;
     }
     if (unavailableWorkDay) {
-      setError(`O técnico está indisponível em ${formatDateShort(unavailableWorkDay.date)}. Remova esse dia ou escolha outra data.`);
+      const availability = availabilityByDate.get(unavailableWorkDay.date);
+      const hours = availability
+        ? ` O horário disponível é ${availability.available_from || '07:00'}${availability.available_until ? `–${availability.available_until}` : ' em diante'}.`
+        : ' Ele precisa marcar esse dia como disponível no calendário.';
+      setError(`Não é possível agendar em ${formatDateShort(unavailableWorkDay.date)}.${hours}`);
       return;
     }
     if (bookingEndEnabled && (!bookingEndTime || bookingEndNotAfterStart)) {
@@ -711,7 +736,7 @@ export default function ScheduleCalendar() {
                     {technician.milvus_nome || technician.nome}{hasMilvusLink ? '' : ' · vínculo Milvus pendente'}
                     {distribution.find((entry) => entry.id === technician.id) && (() => {
                       const entry = distribution.find((item) => item.id === technician.id);
-                      return entry.indisponivel ? ' · Indisponível' : entry.ocupado ? ' · Ocupado no horário' : ` · Livre no horário · ${entry.visitas} visita(s) no dia`;
+                      return entry.indisponivel ? ' · Sem disponibilidade nesse horário' : entry.ocupado ? ' · Ocupado no horário' : ` · Disponível · ${entry.visitas} visita(s) no dia`;
                     })()}
                   </option>
                 );
@@ -824,12 +849,14 @@ export default function ScheduleCalendar() {
                 if (cell.empty) return <div className="schedule-day schedule-day--empty" key={cell.key} />;
                 const isToday = cell.key === today;
                 const isSelected = cell.key === selectedDate;
-                const unavailable = blockedDateSet.has(cell.key);
+                const unavailable = cell.key >= today && !availableDateSet.has(cell.key);
+                const available = cell.key >= today && !unavailable;
                 const visits = visitsByDate[cell.key] || [];
                 const classes = [
                   'schedule-day',
                   isToday && 'is-today',
                   isSelected && 'is-selected',
+                  available && 'is-available',
                   unavailable && 'is-unavailable'
                 ].filter(Boolean).join(' ');
                 return (
@@ -839,11 +866,11 @@ export default function ScheduleCalendar() {
                     type="button"
                     onClick={() => setSelectedDate(cell.key)}
                     aria-pressed={isSelected}
-                    aria-label={`${formatDate(cell.key)}${unavailable ? ', indisponível' : ', disponível'}, ${visits.length} visita(s)`}
+                    aria-label={`${formatDate(cell.key)}${unavailable ? ', sem disponibilidade marcada' : ', disponível'}, ${visits.length} visita(s)`}
                   >
                     <span className="schedule-day__number">{cell.day}</span>
-                    {unavailable && <span className="schedule-day__blocked">Indisponível</span>}
-                    {!unavailable && canManage && visits.length === 0 && cell.key >= today && <span className="schedule-day__free">Livre</span>}
+                    {unavailable && <span className="schedule-day__blocked">Sem disponibilidade</span>}
+                    {!unavailable && canManage && visits.length === 0 && cell.key >= today && <span className="schedule-day__free">Disponível</span>}
                     <span className="schedule-day__events">
                       {visits.slice(0, 3).map((visit) => (
                         <span
@@ -865,8 +892,8 @@ export default function ScheduleCalendar() {
               <span><b className="schedule-legend__icon schedule-legend__icon--completed">✓</b> Visita realizada</span>
               <span><b className="schedule-legend__icon schedule-legend__icon--pending">🕒</b> Visita pendente</span>
               <span><b className="schedule-legend__icon schedule-legend__icon--overdue">⚠️</b> Data/horário passou</span>
-              <span><i className="schedule-legend__free" /> Livre para agendamento</span>
-              <span><i className="schedule-legend__blocked" /> Técnico indisponível</span>
+              <span><i className="schedule-legend__free" /> Dia marcado como disponível</span>
+              <span><i className="schedule-legend__blocked" /> Sem disponibilidade marcada</span>
             </div>
           </section>
 
@@ -877,13 +904,13 @@ export default function ScheduleCalendar() {
                 <h3>{selectedDate ? formatDate(selectedDate) : 'Escolha um dia'}</h3>
               </div>
               {selectedDate && <span className={selectedDateUnavailable ? 'schedule-status schedule-status--blocked' : 'schedule-status schedule-status--free'}>
-                {selectedDate < today ? 'Data passada' : selectedDateUnavailable ? 'Indisponível' : 'Livre para agendamento'}
+                {selectedDate < today ? 'Data passada' : selectedDateUnavailable ? 'Sem disponibilidade' : 'Disponível para agendamento'}
               </span>}
             </div>
             {selectedDate ? (
               <>
-                {selectedDateUnavailable && <p className="schedule-day-panel__note">O técnico bloqueou esta data. Escolha outro dia para agendar.</p>}
-                {!selectedDateUnavailable && dayVisits.length === 0 && <p className="schedule-day-panel__note">{selectedDate < today ? 'Nenhuma visita registrada neste dia. Você ainda pode lançar um agendamento atrasado.' : 'Nenhuma visita neste dia. Escolha o horário de atendimento conforme a necessidade.'}</p>}
+                {selectedDateUnavailable && <p className="schedule-day-panel__note">Este técnico ainda não marcou esta data como disponível. Escolha outra data ou peça para ele liberar este dia no calendário.</p>}
+                {!selectedDateUnavailable && dayVisits.length === 0 && <p className="schedule-day-panel__note">{selectedDate < today ? 'Nenhuma visita registrada neste dia. Você ainda pode lançar um agendamento atrasado.' : `Disponível ${selectedDateAvailability?.available_from ? `a partir das ${selectedDateAvailability.available_from}` : ''}${selectedDateAvailability?.available_until && selectedDateAvailability.available_until !== '23:59' ? ` até ${selectedDateAvailability.available_until}` : ', durante todo o dia'}.`}</p>}
                 <div className="schedule-visit-list">
                   {dayVisits.map((visit) => {
                     const visitUnit = units.find((unit) => unit.id === visit.unidade_id);
@@ -962,7 +989,7 @@ export default function ScheduleCalendar() {
                   Técnico para este horário
                   <select className="form-select" value={selectedTechnicianId} onChange={(event) => setSelectedTechnicianId(event.target.value)}>
                     {distribution.map((entry) => <option key={entry.id} value={entry.id} disabled={entry.indisponivel || entry.ocupado}>
-                      {entry.nome} · {entry.indisponivel ? 'Indisponível' : entry.ocupado ? 'Ocupado' : 'Livre'} · {entry.visitas} visita(s)
+                      {entry.nome} · {entry.indisponivel ? 'Sem disponibilidade' : entry.ocupado ? 'Ocupado' : 'Disponível'} · {entry.visitas} visita(s)
                     </option>)}
                   </select>
                 </label>

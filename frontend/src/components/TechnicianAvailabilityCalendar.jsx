@@ -37,7 +37,7 @@ function buildCalendar(year, month) {
 
 export default function TechnicianAvailabilityCalendar({ manager = false, readOnly = false }) {
   const teamMode = manager || readOnly;
-  const [unavailableDates, setUnavailableDates] = useState({});
+  const [availabilityDates, setAvailabilityDates] = useState({});
   const [technicians, setTechnicians] = useState([]);
   const [selectedTechnicianId, setSelectedTechnicianId] = useState('');
   const [cursor, setCursor] = useState(() => {
@@ -45,7 +45,9 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     return { year: date.getFullYear(), month: date.getMonth() };
   });
   const [selectedDate, setSelectedDate] = useState('');
-  const [draftUnavailable, setDraftUnavailable] = useState(false);
+  const [draftAvailable, setDraftAvailable] = useState(false);
+  const [draftAvailableFrom, setDraftAvailableFrom] = useState('07:00');
+  const [draftAvailableUntil, setDraftAvailableUntil] = useState('');
   const [teamLoading, setTeamLoading] = useState(teamMode);
   const [calendarLoading, setCalendarLoading] = useState(!teamMode);
   const [saving, setSaving] = useState(false);
@@ -72,7 +74,7 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
 
   useEffect(() => {
     if (teamMode && !selectedTechnicianId) {
-      setUnavailableDates({});
+      setAvailabilityDates({});
       setCalendarLoading(false);
       return undefined;
     }
@@ -85,12 +87,12 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     api.get(url)
       .then(({ data }) => {
         if (!active) return;
-        setUnavailableDates(Object.fromEntries(data.map((entry) => [String(entry.date).slice(0, 10), true])));
+        setAvailabilityDates(Object.fromEntries(data.map((entry) => [String(entry.date).slice(0, 10), entry])));
       })
       .catch(() => {
         if (active) setError(teamMode
-          ? 'Não foi possível carregar os dias indisponíveis deste técnico.'
-          : 'Não foi possível carregar seus dias indisponíveis. Atualize a página e tente novamente.');
+          ? 'Não foi possível carregar os dias disponíveis deste técnico.'
+          : 'Não foi possível carregar seus dias disponíveis. Atualize a página e tente novamente.');
       })
       .finally(() => {
         if (active) setCalendarLoading(false);
@@ -101,21 +103,31 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
   const cells = useMemo(() => buildCalendar(cursor.year, cursor.month), [cursor.year, cursor.month]);
   const today = todayKey();
   const loading = teamLoading || calendarLoading;
-  const savedDaysThisMonth = Object.keys(unavailableDates)
+  const savedDaysThisMonth = Object.keys(availabilityDates)
     .filter((key) => key.startsWith(`${cursor.year}-${String(cursor.month + 1).padStart(2, '0')}-`)).length;
-  const isDateUnavailable = Boolean(selectedDate && unavailableDates[selectedDate]);
-  const hasChanges = selectedDate && draftUnavailable !== isDateUnavailable;
+  const selectedAvailability = selectedDate ? availabilityDates[selectedDate] : null;
+  const isDateAvailable = Boolean(selectedAvailability);
+  const hasChanges = Boolean(selectedDate && (
+    draftAvailable !== isDateAvailable
+    || (draftAvailable && (
+      draftAvailableFrom !== (selectedAvailability?.available_from || '07:00')
+      || draftAvailableUntil !== (selectedAvailability?.available_until === '23:59' ? '' : selectedAvailability?.available_until || '')
+    ))
+  ));
 
   function selectDate(value) {
     setSelectedDate(value);
-    setDraftUnavailable(Boolean(unavailableDates[value]));
+    const availability = availabilityDates[value];
+    setDraftAvailable(Boolean(availability));
+    setDraftAvailableFrom(availability?.available_from || '07:00');
+    setDraftAvailableUntil(availability?.available_until === '23:59' ? '' : availability?.available_until || '');
     setError('');
     setNotice('');
   }
 
   function selectTechnician(value) {
     setSelectedTechnicianId(value);
-    setUnavailableDates({});
+    setAvailabilityDates({});
     setSelectedDate('');
     setError('');
     setNotice('');
@@ -130,24 +142,25 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
     });
   }
 
-  async function saveUnavailableDate() {
+  async function saveAvailabilityDate() {
     if (!selectedDate || !hasChanges || teamMode) return;
     setSaving(true);
     setError('');
     setNotice('');
     try {
-      if (draftUnavailable) {
-        await api.put(`/technician-availability/${selectedDate}`, {});
-        setUnavailableDates((current) => ({ ...current, [selectedDate]: true }));
-        setNotice(`Dia marcado como indisponível: ${formatLongDate(selectedDate)}.`);
+      if (draftAvailable) {
+        const availability = { date: selectedDate, available_from: draftAvailableFrom || '07:00', available_until: draftAvailableUntil || null };
+        const { data: savedAvailability } = await api.put(`/technician-availability/${selectedDate}`, availability);
+        setAvailabilityDates((current) => ({ ...current, [selectedDate]: savedAvailability }));
+        setNotice(`Disponibilidade salva para ${formatLongDate(selectedDate)}.`);
       } else {
         await api.delete(`/technician-availability/${selectedDate}`);
-        setUnavailableDates((current) => {
+        setAvailabilityDates((current) => {
           const next = { ...current };
           delete next[selectedDate];
           return next;
         });
-        setNotice(`Dia liberado para atendimento: ${formatLongDate(selectedDate)}.`);
+        setNotice(`Disponibilidade removida para ${formatLongDate(selectedDate)}.`);
       }
     } catch (err) {
       setError(err.response?.data?.error || 'Não foi possível salvar. Tente novamente.');
@@ -161,15 +174,15 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
       <div className="availability-card__header">
         <div>
           <span className="availability-card__eyebrow">AGENDA DE ATENDIMENTO</span>
-          <h3 id="availability-title">{teamMode ? 'Dias indisponíveis dos técnicos' : 'Minha disponibilidade'}</h3>
+          <h3 id="availability-title">{teamMode ? 'Dias disponíveis dos técnicos' : 'Minha disponibilidade'}</h3>
           <p>{teamMode
-            ? 'Consulte os dias bloqueados pela equipe. Nos demais dias, os horários ficam livres para agendamento.'
-            : 'Marque somente os dias em que você não poderá atender. Nos outros dias, os horários ficam livres para agendamento.'}</p>
+            ? 'Consulte os dias e horários que cada técnico liberou para agendamento.'
+            : 'Marque cada dia em que poderá atender. A equipe só poderá agendar nas datas liberadas por você.'}</p>
         </div>
         <span className="availability-card__count">
           {teamMode && !selectedTechnicianId
             ? 'Selecione um técnico'
-            : `${savedDaysThisMonth} dia${savedDaysThisMonth === 1 ? '' : 's'} bloqueado${savedDaysThisMonth === 1 ? '' : 's'} neste mês`}
+            : `${savedDaysThisMonth} dia${savedDaysThisMonth === 1 ? '' : 's'} disponível${savedDaysThisMonth === 1 ? '' : 'is'} neste mês`}
         </span>
       </div>
 
@@ -196,7 +209,7 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
         <div className="availability-manager-empty">
           <strong>{technicians.length ? 'Selecione um técnico para abrir o calendário.' : 'Nenhum técnico ativo cadastrado.'}</strong>
           <p>{technicians.length
-            ? 'Escolha um técnico para consultar os dias que ele bloqueou.'
+            ? 'Escolha um técnico para consultar os dias e horários liberados para agendamento.'
             : 'Cadastre ou ative um técnico para consultar a agenda da equipe.'}</p>
         </div>
       ) : (
@@ -213,19 +226,21 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
             <div className="availability-calendar__grid">
               {cells.map((cell) => {
                 if (cell.empty) return <span key={cell.key} className="availability-calendar__empty" />;
-                const unavailable = Boolean(unavailableDates[cell.key]);
+                const available = Boolean(availabilityDates[cell.key]);
+                const unavailable = !available;
                 const isPast = cell.key < today;
                 const isSelected = cell.key === selectedDate;
                 const classes = [
                   'availability-calendar__day',
                   unavailable && 'is-unavailable',
+                  available && 'is-available',
                   isPast && 'is-past',
                   isSelected && 'is-selected',
                   cell.key === today && 'is-today'
                 ].filter(Boolean).join(' ');
-                const dateLabel = unavailable
-                  ? `${formatLongDate(cell.key)}, indisponível`
-                  : `${formatLongDate(cell.key)}, disponível para agendamento`;
+                const dateLabel = available
+                  ? `${formatLongDate(cell.key)}, disponível${availabilityDates[cell.key].available_from ? ` a partir das ${availabilityDates[cell.key].available_from}` : ''}${availabilityDates[cell.key].available_until && availabilityDates[cell.key].available_until !== '23:59' ? ` até ${availabilityDates[cell.key].available_until}` : ''}`
+                  : `${formatLongDate(cell.key)}, sem disponibilidade marcada`;
                 return (
                   <button
                     key={cell.key}
@@ -235,15 +250,15 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
                     onClick={() => selectDate(cell.key)}
                     aria-pressed={isSelected}
                     aria-label={dateLabel}
-                    title={unavailable ? 'Indisponível' : 'Disponível para agendamento'}
+                    title={available ? 'Disponível para agendamento' : 'Sem disponibilidade marcada'}
                   >
                     <span>{cell.day}</span>
-                    {unavailable && <i aria-hidden="true" />}
+                    {available && <i aria-hidden="true" />}
                   </button>
                 );
               })}
             </div>
-            <div className="availability-calendar__legend"><i /> Indisponível · demais dias livres para agendamento</div>
+            <div className="availability-calendar__legend"><i /> Disponível · dias sem marcação não podem ser agendados</div>
           </div>
 
           <div className="availability-editor">
@@ -253,34 +268,46 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
                 <h4>{formatLongDate(selectedDate)}</h4>
                 {teamMode ? (
                   <p className="availability-editor__hint">
-                    {isDateUnavailable
-                      ? `${selectedTechnician?.nome || 'Este técnico'} marcou este dia como indisponível.`
-                      : `${selectedTechnician?.nome || 'Este técnico'} está disponível para agendamento.`}
+                    {isDateAvailable
+                      ? `${selectedTechnician?.nome || 'Este técnico'} está disponível${selectedAvailability.available_from ? ` a partir das ${selectedAvailability.available_from}` : ''}${selectedAvailability.available_until && selectedAvailability.available_until !== '23:59' ? ` até ${selectedAvailability.available_until}` : ', durante todo o dia'}.`
+                      : `${selectedTechnician?.nome || 'Este técnico'} ainda não marcou este dia como disponível.`}
                   </p>
                 ) : (
                   <>
                     <label className="availability-editor__toggle">
                       <input
                         type="checkbox"
-                        checked={draftUnavailable}
-                        onChange={(event) => { setDraftUnavailable(event.target.checked); setNotice(''); }}
+                        checked={draftAvailable}
+                        onChange={(event) => { setDraftAvailable(event.target.checked); setNotice(''); }}
                       />
                       <span className="availability-editor__switch" aria-hidden="true" />
-                      <span>Não posso atender neste dia</span>
+                      <span>Estou disponível neste dia</span>
                     </label>
+                    {draftAvailable && (
+                      <div className="availability-editor__time-range">
+                        <label className="availability-editor__time">
+                          <span>Disponível a partir das</span>
+                          <input type="time" value={draftAvailableFrom} onChange={(event) => { setDraftAvailableFrom(event.target.value); setNotice(''); }} />
+                        </label>
+                        <label className="availability-editor__time">
+                          <span>Até (opcional)</span>
+                          <input type="time" value={draftAvailableUntil} min={draftAvailableFrom} onChange={(event) => { setDraftAvailableUntil(event.target.value); setNotice(''); }} />
+                        </label>
+                      </div>
+                    )}
                     <button
                       type="button"
                       className="availability-editor__save"
-                      onClick={saveUnavailableDate}
+                      onClick={saveAvailabilityDate}
                       disabled={!hasChanges || saving}
                     >
-                      {saving ? 'Salvando…' : draftUnavailable ? 'Salvar indisponibilidade' : 'Liberar este dia'}
+                      {saving ? 'Salvando…' : draftAvailable ? 'Salvar disponibilidade' : 'Remover disponibilidade'}
                     </button>
                     <p className="availability-editor__hint">
-                      {isDateUnavailable && !hasChanges
-                        ? 'Este dia está bloqueado para novos agendamentos.'
-                        : !isDateUnavailable && !hasChanges
-                          ? 'Este dia está livre para agendamento.'
+                      {isDateAvailable && !hasChanges
+                        ? 'Este dia pode receber visitas dentro do horário informado.'
+                        : !isDateAvailable && !hasChanges
+                          ? 'Este dia fica fechado para novos agendamentos até você marcá-lo como disponível.'
                           : 'Salve a alteração para atualizar sua agenda.'}
                     </p>
                   </>
@@ -291,8 +318,8 @@ export default function TechnicianAvailabilityCalendar({ manager = false, readOn
                 <span aria-hidden="true">↖</span>
                 <strong>Selecione um dia no calendário</strong>
                 <p>{teamMode
-                  ? `Veja se ${selectedTechnician?.nome || 'o técnico'} bloqueou a data.`
-                  : 'Bloqueie os dias em que não poderá atender.'}</p>
+                  ? `Veja se ${selectedTechnician?.nome || 'o técnico'} liberou a data para visitas.`
+                  : 'Marque no calendário todos os dias em que poderá atender.'}</p>
               </div>
             )}
           </div>
