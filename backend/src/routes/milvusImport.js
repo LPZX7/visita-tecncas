@@ -60,6 +60,10 @@ router.post('/importar-codigo/:codigo', requireRole('gestor'), async (req, res, 
       return res.json({ status: 'importado', request_id: pendente.request_id || null });
     }
 
+    if (!await db.reserveMilvusConsulta()) {
+      return res.status(429).json({ error: 'A consulta automática está em andamento. Tente novamente depois.' });
+    }
+
     const ticket = await buscarChamadoPorCodigo(codigo);
     if (!ticket) return res.status(404).json({ error: `O chamado #${codigo} não foi localizado no Milvus.` });
     if (ticketParentCode(ticket)) {

@@ -1024,10 +1024,14 @@ router.post('/:id/consultar-status-milvus', requireRole('analista', 'gestor'), a
     const { getMilvusCompletion } = require('../lib/milvusTicketStatus');
     if (!await db.reserveMilvusConsulta()) return res.status(429).json({ error: 'A consulta automática está em andamento. Tente novamente depois.' });
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
-    const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
-    if (!ticket || finalizado === null) {
+    if (!ticket) {
       await db.markMilvusRequestChecked(request.id);
-      return res.status(404).json({ error: 'O Milvus não confirmou a situação deste ticket. O chamado foi mantido.' });
+      return res.status(404).json({ error: `O chamado #${request.milvus_codigo} não foi encontrado no Milvus. O registro foi mantido no sistema.` });
+    }
+    const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
+    if (finalizado === null) {
+      await db.markMilvusRequestChecked(request.id);
+      return res.status(422).json({ error: `O chamado #${request.milvus_codigo} existe no Milvus, mas veio sem um status reconhecido. O registro foi mantido.` });
     }
     await db.updateMilvusCompletionFlags([{ codigo: String(request.milvus_codigo), finalizado }]);
     res.json({ finalizado, request: await db.getRequestById(request.id) });
