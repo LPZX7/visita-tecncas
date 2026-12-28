@@ -135,10 +135,28 @@ async function verifyNextMilvusRequest() {
   if (!request || !await db.reserveMilvusConsulta()) return;
   try {
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
-    if (ticket && ticketParentCode(ticket)) {
+    if (!ticket) {
+      const checkedAt = new Date().toISOString();
+      const cancelled = await db.updateRequest(request.id, {
+        status: 'Cancelada',
+        milvus_status_confirmado: false,
+        milvus_status_verificado_em: checkedAt
+      });
+      if (cancelled) {
+        await db.logAudit({
+          user: { name: 'Sincronização Milvus' },
+          acao: 'chamado_cancelado_ausente_milvus',
+          entidade: 'request',
+          entidade_id: request.id,
+          detalhes: `Chamado #${request.numero || request.milvus_codigo} removido da fila ativa porque o ticket Milvus #${request.milvus_codigo} não foi encontrado. O registro histórico foi preservado.`
+        });
+      }
+      return;
+    }
+    if (ticketParentCode(ticket)) {
       await db.updateMilvusHierarchy([{ codigo: String(request.milvus_codigo), pai: ticketParentCode(ticket) }]);
     }
-    const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
+    const finalizado = getMilvusCompletion(ticket.status ?? ticket.chamado_status ?? ticket.situacao);
     if (finalizado !== null) {
       await db.updateMilvusCompletionFlags([{ codigo: String(request.milvus_codigo), finalizado }]);
     } else {

@@ -2,11 +2,29 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   atualizarResponsavelChamado,
+  buscarChamadoPorCodigo,
   buscarClientePorDocumento,
   listarChamadosVisitaTecnica,
   criarChamado,
   finalizarChamado
 } = require('../src/lib/milvus');
+
+test('confirma quando o ticket está ausente no Milvus sem confundir uma resposta inválida', async (t) => {
+  const previousToken = process.env.MILVUS_API_TOKEN;
+  process.env.MILVUS_API_TOKEN = 'token-de-teste';
+  let response = { lista: [] };
+  t.mock.method(global, 'fetch', async () => Response.json(response));
+  try {
+    assert.equal(await buscarChamadoPorCodigo('7591'), null);
+    response = { status_code: 500 };
+    await assert.rejects(buscarChamadoPorCodigo('7591'), /recusou a consulta/);
+    response = {};
+    await assert.rejects(buscarChamadoPorCodigo('7591'), /lista inválida/);
+  } finally {
+    if (previousToken === undefined) delete process.env.MILVUS_API_TOKEN;
+    else process.env.MILVUS_API_TOKEN = previousToken;
+  }
+});
 
 test('prioriza a categoria de braço e percorre páginas respeitando o limite do Milvus', async (t) => {
   const previousToken = process.env.MILVUS_API_TOKEN;

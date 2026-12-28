@@ -129,7 +129,13 @@ async function buscarChamadoPorCodigo(ticketCodigo) {
     throw new Error(`Milvus buscarChamadoPorCodigo falhou (${res.status}): ${text.slice(0, 200)}`);
   }
   const data = await res.json();
-  return (data.lista || []).find((ticket) => String(ticket.codigo) === String(ticketCodigo)) || null;
+  if (data.status_code && Number(data.status_code) >= 400) {
+    throw new Error(`Milvus buscarChamadoPorCodigo recusou a consulta (${data.status_code}).`);
+  }
+  if (!Array.isArray(data.lista)) {
+    throw new Error('Milvus buscarChamadoPorCodigo retornou uma lista inválida.');
+  }
+  return data.lista.find((ticket) => String(ticket.codigo) === String(ticketCodigo)) || null;
 }
 
 async function atualizarResponsavelChamado({ ticketCodigo, ticketId, tecnicoNome }) {
