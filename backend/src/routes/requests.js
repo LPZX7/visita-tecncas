@@ -1025,8 +1025,21 @@ router.post('/:id/consultar-status-milvus', requireRole('analista', 'gestor'), a
     if (!await db.reserveMilvusConsulta()) return res.status(429).json({ error: 'A consulta automática está em andamento. Tente novamente depois.' });
     const ticket = await buscarChamadoPorCodigo(request.milvus_codigo);
     if (!ticket) {
-      await db.markMilvusRequestChecked(request.id);
-      return res.status(404).json({ error: `O chamado #${request.milvus_codigo} não foi encontrado no Milvus. O registro foi mantido no sistema.` });
+      const updated = await db.updateRequest(request.id, {
+        status: 'Cancelada',
+        milvus_status_confirmado: false,
+        milvus_status_verificado_em: new Date().toISOString()
+      });
+      if (updated) {
+        await db.logAudit({
+          user: req.user,
+          acao: 'chamado_cancelado_ausente_milvus',
+          entidade: 'request',
+          entidade_id: request.id,
+          detalhes: `Chamado #${request.numero} removido da fila ativa porque o ticket Milvus #${request.milvus_codigo} não foi encontrado. O registro histórico foi preservado.`
+        });
+      }
+      return res.json({ removido_da_fila_ativa: true, request: updated });
     }
     const finalizado = getMilvusCompletion(ticket?.status ?? ticket?.chamado_status ?? ticket?.situacao);
     if (finalizado === null) {
